@@ -187,7 +187,7 @@ fn play(limit: u64, force: bool) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs,
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio } {
-    provide { std.tasks.PoolTasks, std.sys.SystemFs, std.sys.SystemEnv, std.os.Libc, bloodstream.mac.Sys } {
+    provide { std.tasks.PoolTasks, std.sys.SystemFs, std.sys.SystemEnv, bloodstream.mac.Sys } {
         let args = std.os.args()
         if args.len() > 3 && args[0] == "shot" { snapshot(args) }
         else if args.len() > 1 && args[0] == "time" { play(std.num.parse_u64(args[1]) ?? 300, args.len() > 2) }

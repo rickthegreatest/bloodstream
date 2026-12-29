@@ -2,9 +2,9 @@
 
 **A bloody tower defense, written in Blood.**
 
-[![The trailer: a heart, what is in the blood, and the army you grow against it](docs/trailer.webp)](https://github.com/rickthegreatest/bloodstream/releases/latest/download/bloodstream.mp4)
+[![From the trailer: the fifteen fusions, the words "a bloody tower defense" in letters full of blood, and a fight in the veins](docs/trailer.webp)](https://github.com/rickthegreatest/bloodstream/releases/latest/download/bloodstream.mp4)
 
-**[Watch the trailer](https://github.com/rickthegreatest/bloodstream/releases/latest/download/bloodstream.mp4)** (67 seconds, with sound) ·
+**[Watch the trailer](https://github.com/rickthegreatest/bloodstream/releases/latest/download/bloodstream.mp4)** (92 seconds, with sound) ·
 **[Download for Mac](https://github.com/rickthegreatest/bloodstream/releases/latest/download/Bloodstream.zip)**
 
 A tower defense inside a human body. Invaders ride the bloodstream towards the heart; the immune
@@ -15,9 +15,10 @@ Every line of the game is [Blood](https://blood-lang.org): simulation, renderer,
 synthesiser, icon, window handling. No shaders, no game engine, no images, no sound files. It
 talks to macOS itself for the window, the mouse and the speakers.
 
-The trailer is Blood too: [the game films itself](src/film.blood). Camera, focus, titles, music and
-cuts are all in there, and every cut falls on a heartbeat. The pictures on this page are frames it
-saved. Only packing them into a video file is done by another program.
+The trailer is Blood too: [the game films itself](src/film.blood). Camera, focus, titles and music
+are all in there, on one heartbeat from start to end, and every scene washes into the next. The
+pictures on this page are frames it saved. Only packing them into a video file is done by another
+program.
 
 | | |
 |---|---|
@@ -115,6 +116,9 @@ To film the trailer, let the game write its frames to an encoder and its sound t
 
     ./bloodstream-dev film sound.pcm | ffmpeg -f rawvideo -pix_fmt bgra -s 1920x1080 -r 60 -i - silent.mp4
     ffmpeg -i silent.mp4 -f s16le -ar 48000 -ac 2 -i sound.pcm -c:v copy bloodstream.mp4
+
+What changed between versions is in [CHANGELOG.md](CHANGELOG.md); to report a security problem, see
+[SECURITY.md](SECURITY.md).
 
 ## Licence
 

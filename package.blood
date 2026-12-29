@@ -1,8 +1,12 @@
 /// Bloodstream: a tower defense inside a human body. Every line is Blood; it talks straight to macOS.
 Package {
     name: "bloodstream"
+    version: "1.0.2"
+    toolchain: "0.0.26"
     src: "src"
     entry: "bloodstream.main"
+    // Native calls, only from src/mac.blood: Blood has no window or speaker of its own, so the game
+    // asks macOS for a window, its mouse and keys, a picture surface and sound output. Nothing else.
     ffi: Ffi {
         symbols: [
             "NSApplication", "NSWindow", "NSString", "NSDate", "NSColor", "NSCursor", "CAMetalLayer",
