@@ -283,6 +283,14 @@ pub fn App.run(mut a: App, dt: f32) {
     if n == 0 && a.mode != PAUSE { a.g.idle(dt) }
 }
 
+/// One whole frame: the player's hands first, then time. What happened is left in `g.pings` to be
+/// heard, so the list is emptied before the hands move, not after.
+pub fn App.frame(mut a: App, input: bloodstream.mac.Input, dt: f32) {
+    a.g.pings.clear()
+    a.update(input, dt)
+    a.run(dt)
+}
+
 /// At full black, swaps the body on stage. Returns true when a new map must be painted.
 pub fn App.swap(mut a: App) -> bool {
     if a.going && a.veil >= 1.0 {

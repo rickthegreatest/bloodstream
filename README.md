@@ -1,16 +1,31 @@
 # BLOODSTREAM
 
+![Two swarms of viruses on The Lungs, held by a handful of immune cells](docs/lungs.webp)
+
+**[Watch the 39 second film](https://github.com/rickthegreatest/bloodstream/releases/latest/download/bloodstream.mp4)** ·
+**[Download for Mac](https://github.com/rickthegreatest/bloodstream/releases/latest/download/Bloodstream.zip)**
+
 A tower defense inside a human body. Invaders ride the bloodstream towards the heart; the immune
 cells you grow along the vessels are all that stands in the way. Only cells fight: there are no
 powers and nothing to click on in a fight. The heartbeat drives the blood, the cells and the music.
 
 Every line of the game is [Blood](https://blood-lang.org): simulation, renderer, lettering,
 synthesiser, icon, window handling. No shaders, no game engine, no images, no sound files. It
-talks to macOS itself for the window, the mouse and the speakers.
+talks to macOS itself for the window, the mouse and the speakers. The pictures on this page and the
+film are frames the game saved itself.
+
+| | |
+|---|---|
+| ![The last wave on The Heart, with two bosses at once](docs/heart.jpg) | ![The cell book, with all fifteen fusions](docs/cell-book.jpg) |
 
 ## Play
 
-Build it (below), then double-click `Bloodstream.app`. It needs a Mac.
+[Download it](https://github.com/rickthegreatest/bloodstream/releases/latest/download/Bloodstream.zip),
+unzip it and open `Bloodstream.app`. It needs a Mac with Apple silicon and macOS 15 or newer.
+
+The app is not signed with an Apple developer account, so macOS stops it the first time. Close that
+message, go to System Settings > Privacy & Security, scroll down and choose Open Anyway. Or build it
+yourself (below); then there is no message.
 
 | | |
 |---|---|
@@ -49,3 +64,7 @@ With Blood 0.0.26 installed:
 
 `blood test src/game_tests.blood --release` and the other `src/*_tests.blood` files check the
 rules, the buttons, the sound, the pacing and the difficulty.
+
+## Licence
+
+[MIT](LICENSE)
