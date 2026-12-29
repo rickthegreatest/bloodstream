@@ -1,0 +1,890 @@
+/// Everything between the player and the body: screens, buttons, building, hints.
+namespace bloodstream.app
+
+pub const TITLE: u32 = 0
+pub const PLAY: u32 = 1
+pub const PAUSE: u32 = 2
+pub const END: u32 = 3
+pub const BOOK: u32 = 4
+
+const INK: bloodstream.ink.Rgb = bloodstream.ink.Rgb { r: 1.0, g: 0.90, b: 0.86 }
+const SOFT: bloodstream.ink.Rgb = bloodstream.ink.Rgb { r: 0.78, g: 0.52, b: 0.48 }
+const GOLD: bloodstream.ink.Rgb = bloodstream.ink.Rgb { r: 1.45, g: 1.02, b: 0.36 }
+const HOT: bloodstream.ink.Rgb = bloodstream.ink.Rgb { r: 1.5, g: 0.20, b: 0.14 }
+const COOL: bloodstream.ink.Rgb = bloodstream.ink.Rgb { r: 0.55, g: 1.0, b: 1.35 }
+const PANEL: bloodstream.ink.Rgb = bloodstream.ink.Rgb { r: 0.060, g: 0.012, b: 0.018 }
+const PANEL_LOW: bloodstream.ink.Rgb = bloodstream.ink.Rgb { r: 0.022, g: 0.004, b: 0.008 }
+const BLACK: bloodstream.ink.Rgb = bloodstream.ink.Rgb { r: 0.0, g: 0.0, b: 0.0 }
+
+
+@derive(Copy) struct Box { x: f32, y: f32, w: f32, h: f32 }
+fn Box.has(b: Box, x: f32, y: f32) -> bool { x >= b.x && y >= b.y && x < b.x + b.w && y < b.y + b.h }
+
+pub struct App {
+    mode: u32, g: bloodstream.game.Game, bot: bloodstream.bot.Bot, type: bloodstream.type.Type,
+    build: Option<u64>, chosen: u32, warm: Vec<f32>,
+    x: f32, y: f32, speed: u64, frozen: bool, muted: bool, frame: u32, clock: f32,
+    veil: f32, going: bool, to_mode: u32, to_map: u64, baked: u64, settle: u64,
+    saved: bool, hint: u64, hint_age: f32, said: f32, saying: str, best: Vec<u64>, far: Vec<u64>,
+    clicks: Vec<bool>, end_age: f32, card_age: f32, quit: bool, full: bool,
+}
+
+pub fn App.new() -> App {
+    let g = bloodstream.game.Game.new(0, 7u32)
+    g.energy = 2600.0
+    let bot = bloodstream.bot.Bot.new(g, bloodstream.bot.CLEVER)
+    App {
+        mode: TITLE, g, bot, type: bloodstream.type.Type.new(), build: .None, chosen: 0u32, warm: Vec.filled<f32>(48, 0.0),
+        x: 640.0, y: 300.0, speed: 1, frozen: false, muted: false, frame: 0u32, clock: 0.0,
+        veil: 1.0, going: false, to_mode: TITLE, to_map: 0, baked: 99, settle: 0,
+        saved: true, hint: 0, hint_age: 0.0, said: 0.0, saying: "", best: Vec.filled<u64>(3, 0), far: Vec.filled<u64>(3, 0),
+        clicks: [], end_age: 0.0, card_age: 0.0, quit: false, full: false,
+    }
+}
+
+// ---- where things are --------------------------------------------------------------------------
+
+fn card(i: u64) -> Box { Box { x: 276.0 + i.to_f32() * 122.0, y: 648.0, w: 114.0, h: 62.0 } }
+const GO: Box = Box { x: 20.0, y: 648.0, w: 240.0, h: 62.0 }
+fn dot(i: u64) -> Box { Box { x: 1228.0 - i.to_f32() * 42.0, y: 16.0, w: 34.0, h: 34.0 } }
+const DOTS: u64 = 5
+fn part(i: u64) -> Box { Box { x: 190.0 + i.to_f32() * 310.0, y: 448.0, w: 280.0, h: 118.0 } }
+fn choice(i: u64) -> Box { Box { x: 430.0, y: 360.0 + i.to_f32() * 60.0, w: 420.0, h: 50.0 } }
+fn memory(i: u64) -> Box { Box { x: 205.0 + i.to_f32() * 300.0, y: 270.0, w: 270.0, h: 190.0 } }
+
+// Things a menu line can do.
+const RESUME: u32 = 0
+const AGAIN: u32 = 1
+const LEAVE: u32 = 2
+const ONWARD: u32 = 3
+const ENDLESS: u32 = 4
+fn App.menu(a: App) -> Vec<u32> {
+    if a.mode == PAUSE { return [RESUME, AGAIN, LEAVE] }
+    if a.g.state != bloodstream.game.WON { return [AGAIN, LEAVE] }
+    if a.g.which < 2 { [ONWARD, ENDLESS, AGAIN, LEAVE] } else { [ENDLESS, AGAIN, LEAVE] }
+}
+fn App.pick(mut a: App, what: u32) {
+    a.tick(true)
+    match what {
+        RESUME => { a.mode = PLAY }
+        AGAIN => a.go(PLAY, a.g.which)
+        ONWARD => a.go(PLAY, a.g.which + 1)
+        ENDLESS => { a.g.go_endless(); a.mode = PLAY; a.end_age = 0.0 }
+        _ => a.go(TITLE, 0)
+    }
+}
+
+fn App.chosen_at(a: App) -> Option<u64> {
+    if a.chosen == 0u32 { return .None }
+    for i in 0..a.g.guards.len() { if a.g.guards[i].id == a.chosen { return .Some(i) } }
+    .None
+}
+/// How many big buttons the chosen cell's sheet has: upgrade, two paths, or partners to fuse with.
+fn App.options(a: App, i: u64) -> u64 {
+    let t = a.g.guards[i]
+    match t.level { 1 => 1, 2 => 2, 3 => std.num.min(a.g.mates(i).len(), 3), _ => 0 }
+}
+fn App.sheet(a: App) -> Box {
+    let .Some(i) = a.chosen_at() else { return Box { x: -999.0, y: 0.0, w: 0.0, h: 0.0 } }
+    let t = a.g.guards[i]
+    let n = a.options(i)
+    let h = 106.0 + (if n == 0 { 34.0 } else { n.to_f32() * 48.0 })
+    // Stay clear of partners, so both halves of a fusion are in view.
+    let left = t.x
+    let right = t.x
+    for m in a.g.mates(i) { left = left.min(a.g.guards[m].x); right = right.max(a.g.guards[m].x) }
+    let x = if right > 900.0 { left - 348.0 } else { right + 38.0 }
+    Box { x: x.clamp(10.0, 960.0), y: (t.y - h * 0.5).clamp(60.0, 632.0 - h), w: 310.0, h }
+}
+fn aim_box(s: Box) -> Box { Box { x: s.x + 10.0, y: s.y + 66.0, w: 192.0, h: 28.0 } }
+fn sell_box(s: Box) -> Box { Box { x: s.x + 210.0, y: s.y + 66.0, w: 90.0, h: 28.0 } }
+fn option_box(s: Box, i: u64) -> Box { Box { x: s.x + 10.0, y: s.y + 102.0 + i.to_f32() * 48.0, w: 290.0, h: 42.0 } }
+
+fn App.over_panel(a: App) -> bool {
+    if a.mode != PLAY || !a.g.offer.is_empty() { return true }
+    if a.y > 636.0 { return true }
+    for i in 0..DOTS { if dot(i).has(a.x, a.y) { return true } }
+    a.sheet().has(a.x, a.y)
+}
+
+// ---- one frame of input ------------------------------------------------------------------------
+
+fn App.say(mut a: App, s: str) { a.saying = s.clone(); a.said = 1.6 }
+fn App.tick(mut a: App, high: bool) { a.clicks.push(high) }
+
+pub fn App.go(mut a: App, mode: u32, map: u64) {
+    if a.going { return }
+    a.going = true
+    a.to_mode = mode
+    a.to_map = map
+}
+
+pub fn App.update(mut a: App, input: bloodstream.mac.Input, dt: f32) {
+    a.x = input.x
+    a.y = input.y
+    a.frame = (a.frame + 1u32) & 0xFFFFFu32
+    a.clock += dt
+    a.said = (a.said - dt).max(0.0)
+    a.hint_age += dt
+    a.card_age = if a.g.offer.is_empty() { 0.0 } else { a.card_age + dt }
+    if a.going { a.veil = (a.veil + dt * 3.6).min(1.0) } else if a.settle > 0 { a.settle -= 1 } else { a.veil = (a.veil - dt * 2.2).max(0.0) }
+
+    let press = input.pressed && !a.going
+    for key in input.keys { a.key(key) }
+    if a.going { return }
+    match a.mode {
+        TITLE => {
+            if press { for i in 0..3u64 { if part(i).has(a.x, a.y) { a.tick(true); a.go(PLAY, i) } } }
+            a.bot.play(mut a.g)
+        }
+        BOOK => { if press { a.mode = PLAY; a.tick(false) } }
+        PLAY => {
+            a.fight(press, input)
+            a.teach()
+            if a.g.state >= bloodstream.game.WON {
+                a.frozen = false
+                a.end_age += dt
+                if a.end_age > 1.4 {
+                    a.mode = END
+                    a.end_age = 0.0
+                    a.build = .None
+                    a.chosen = 0u32
+                    let w = a.g.which
+                    if a.g.state == bloodstream.game.WON { a.best[w] = std.num.max(a.best[w], a.stars()) }
+                    a.far[w] = std.num.max(a.far[w], a.g.wave)
+                    a.saved = false
+                }
+            }
+        }
+        _ => {
+            a.end_age += dt
+            if press && (a.mode == PAUSE || a.end_age > 0.8) {
+                let lines = a.menu()
+                for i in 0..lines.len() { if choice(i).has(a.x, a.y) { a.pick(lines[i]); break } }
+            }
+        }
+    }
+}
+
+fn App.stars(a: App) -> u64 { if a.g.lives >= 18 { 3 } else if a.g.lives >= 10 { 2 } else { 1 } }
+
+fn App.fight(mut a: App, press: bool, input: bloodstream.mac.Input) {
+    if !a.g.offer.is_empty() {
+        if press && a.card_age > 0.25 { for i in 0..a.g.offer.len() { if memory(i).has(a.x, a.y) { let _ = a.g.learn(i); break } } }
+        return
+    }
+    if input.alt { a.build = .None; a.chosen = 0u32 }
+    if !press { return }
+    let panel = a.over_panel()
+    let sheet = a.sheet()
+    for i in 0..bloodstream.cast.CELLS { if card(i).has(a.x, a.y) { a.take(i) } }
+    if GO.has(a.x, a.y) { a.start() }
+    for i in 0..DOTS { if dot(i).has(a.x, a.y) { a.toggle(i) } }
+    if a.chosen_at() is .Some(i) {
+        if sheet.has(a.x, a.y) {
+            if sell_box(sheet).has(a.x, a.y) { a.g.sell(i); a.chosen = 0u32 }
+            else if aim_box(sheet).has(a.x, a.y) { a.aim(i) }
+            else { for n in 0..a.options(i) { if option_box(sheet, n).has(a.x, a.y) { a.lift(i, n); break } } }
+        }
+    }
+    if panel { return }
+    if a.build is .Some(kind) {
+        let why = a.g.refuse(a.x, a.y)
+        if a.g.place(kind, a.x, a.y) {
+            if a.g.energy < a.g.price(bloodstream.cast.stat(kind, 1, 0).cost) { a.build = .None }
+        } else { a.say(why ?? "NOT ENOUGH ENERGY") }
+    } else if a.g.guard_at(a.x, a.y) is .Some(i) { a.chosen = a.g.guards[i].id; a.tick(true) }
+    else { a.chosen = 0u32 }
+}
+
+fn App.take(mut a: App, i: u64) {
+    if a.build is .Some(k) && k == i { a.build = .None; a.tick(false); return }
+    a.chosen = 0u32
+    a.build = .Some(i)
+    a.tick(true)
+    if a.g.energy < a.g.price(bloodstream.cast.stat(i, 1, 0).cost) { a.say("NOT ENOUGH ENERGY") }
+}
+fn App.start(mut a: App) { if a.g.next_wave() { a.tick(true) } }
+fn App.aim(mut a: App, i: u64) { if bloodstream.cast.picks_target(a.g.guards[i].stat) { a.g.next_rule(i); a.tick(true) } }
+/// Presses big button `n` on the sheet of cell `i`.
+fn App.lift(mut a: App, i: u64, n: u64) {
+    if n >= a.options(i) { return }
+    let ok = match a.g.guards[i].level {
+        1 => a.g.raise(i, 0)
+        2 => a.g.raise(i, n + 1)
+        _ => { let m = a.g.mates(i); a.g.fuse(i, m[n]) }
+    }
+    if !ok { a.say("NOT ENOUGH ENERGY") }
+}
+fn App.toggle(mut a: App, i: u64) {
+    a.tick(true)
+    match i { 0 => { a.mode = PAUSE }, 1 => { a.speed = if a.speed == 4 { 1 } else { a.speed * 2 } }, 2 => { a.muted = !a.muted }, 3 => { a.full = true }, _ => { a.mode = BOOK } }
+}
+
+fn App.key(mut a: App, code: u16) {
+    if a.going { return }
+    if code == 46u16 { a.muted = !a.muted; return }
+    if code == 3u16 { a.full = true; return }
+    if a.mode == TITLE { if code == 36u16 { a.go(PLAY, 0) }; return }
+    if a.mode == BOOK { if code == 53u16 || code == 11u16 || code == 36u16 || code == 49u16 { a.mode = PLAY }; return }
+    if code == 53u16 {
+        if a.mode == PLAY { if a.build is .Some(_) || a.chosen != 0u32 { a.build = .None; a.chosen = 0u32 } else { a.mode = PAUSE } }
+        else if a.mode == PAUSE { a.mode = PLAY }
+        return
+    }
+    if code == 35u16 { if a.mode == PLAY { a.mode = PAUSE } else if a.mode == PAUSE { a.mode = PLAY }; return }
+    if a.mode != PLAY { return }
+    let digits: [u16; 8] = [18u16, 19u16, 20u16, 21u16, 23u16, 22u16, 26u16, 28u16]
+    for i in 0..8u64 {
+        if digits[i] != code { continue }
+        if a.g.offer.is_empty() { a.take(i) } else if a.card_age > 0.25 { let _ = a.g.learn(i) }
+        return
+    }
+    if !a.g.offer.is_empty() { return }
+    if code == 11u16 { a.mode = BOOK; return }
+    if code == 36u16 || code == 76u16 { a.start() }
+    if code == 49u16 && a.g.state < bloodstream.game.WON { a.frozen = !a.frozen; a.tick(!a.frozen) }
+    if code == 48u16 { a.speed = if a.speed == 4 { 1 } else { a.speed * 2 } }
+    if a.chosen_at() is .Some(i) {
+        if code == 32u16 { a.lift(i, 0) }
+        if code == 34u16 { a.lift(i, 1) }
+        if code == 31u16 { a.lift(i, 2) }
+        if code == 17u16 { a.aim(i) }
+        if code == 7u16 { a.g.sell(i); a.chosen = 0u32 }
+    }
+}
+
+/// Moves the first-game hints along as the player does each thing.
+fn App.teach(mut a: App) {
+    let top: u64 = 0
+    for t in a.g.guards { top = std.num.max(top, t.level) }
+    let next = match a.hint {
+        0 => a.g.guards.len() >= 1
+        1 => a.g.wave >= 1
+        2 => a.frozen || a.g.wave >= 4
+        3 => top >= 2 || a.g.wave >= 6
+        4 => a.hint_age > 11.0
+        5 => top >= 4 || (top == 3 && a.hint_age > 60.0)
+        _ => false
+    }
+    if next { a.hint += 1; a.hint_age = 0.0 }
+}
+
+/// How many steps of game time to run for this frame; menus and frozen time run none.
+pub fn App.steps(a: App) -> u64 {
+    if a.mode == PAUSE || a.mode == BOOK { return 0 }
+    if a.mode != PLAY { return 1 }
+    if a.frozen || !a.g.offer.is_empty() { 0 } else { a.speed }
+}
+/// Lets time pass for this frame.
+pub fn App.run(mut a: App, dt: f32) {
+    let n = a.steps()
+    for _ in 0..n { a.g.step(dt) }
+    if n == 0 && a.mode != PAUSE { a.g.idle(dt) }
+}
+
+/// At full black, swaps the body on stage. Returns true when a new map must be painted.
+pub fn App.swap(mut a: App) -> bool {
+    if a.going && a.veil >= 1.0 {
+        a.going = false
+        a.mode = a.to_mode
+        a.g = bloodstream.game.Game.new(a.to_map, a.frame + 3u32)
+        a.build = .None
+        a.chosen = 0u32
+        a.end_age = 0.0
+        a.speed = 1
+        a.frozen = false
+        a.settle = 3
+        if a.mode == TITLE { a.g.energy = 2600.0; a.bot = bloodstream.bot.Bot.new(a.g, bloodstream.bot.CLEVER) }
+        return a.baked != a.to_map
+    }
+    a.baked != a.g.which
+}
+
+// ---- drawing -----------------------------------------------------------------------------------
+
+/// Eases a hover glow for button `slot` and says whether the pointer is on it.
+fn App.near(mut a: App, slot: u64, b: Box) -> f32 {
+    let want: f32 = if b.has(a.x, a.y) { 1.0 } else { 0.0 }
+    a.warm[slot] += (want - a.warm[slot]) * 0.28
+    a.warm[slot]
+}
+fn plate(mut k: bloodstream.ink.Canvas, b: Box, warm: f32, a: f32) {
+    k.panel(b.x, b.y - warm * 1.5, b.w, b.h, 11.0, PANEL.mix(bloodstream.ink.rgb(0.20, 0.030, 0.036), warm), PANEL_LOW.mix(bloodstream.ink.rgb(0.09, 0.010, 0.014), warm), a, 0.10 + warm * 0.30)
+}
+fn App.word(a: App, mut k: bloodstream.ink.Canvas, s: str, x: f32, y: f32, size: f32, ink: bloodstream.ink.Rgb, alpha: f32, side: bloodstream.type.Side) {
+    a.type.write(mut k, s, x, y, size, ink, alpha, (size * 0.066).max(0.62), size * 0.10, side)
+}
+
+/// A little body-monitor line that beats with the heart.
+fn trace(mut k: bloodstream.ink.Canvas, x: f32, y: f32, w: f32, h: f32, beat: f32, ink: bloodstream.ink.Rgb, a: f32, flat: bool) {
+    let n: u64 = 150
+    let halo = (h * 0.16).clamp(3.0, 10.0)
+    let pen = (h * 0.03).clamp(0.85, 1.6)
+    let px = x
+    let py = y
+    for i in 0..=n {
+        let u = i.to_f32() / n.to_f32()
+        let p = u * 3.0 - beat
+        p -= p.floor()
+        let v: f32 = if flat { 0.0 } else if p < 0.06 { (p / 0.06 * 3.14159).sin() * 0.16 } else if p > 0.12 && p < 0.15 { -(p - 0.12) / 0.03 * 0.18 } else if p >= 0.15 && p < 0.18 { -0.18 + (p - 0.15) / 0.03 * 1.18 } else if p >= 0.18 && p < 0.215 { 1.0 - (p - 0.18) / 0.035 * 1.38 } else if p >= 0.215 && p < 0.24 { -0.38 + (p - 0.215) / 0.025 * 0.38 } else if p > 0.36 && p < 0.52 { ((p - 0.36) / 0.16 * 3.14159).sin() * 0.24 } else { 0.0 }
+        let qx = x + w * u
+        let qy = y - v * h
+        let edge = (u * 8.0).min((1.0 - u) * 8.0).min(1.0)
+        if i > 0 {
+            k.beam(px, py, halo, qx, qy, halo, ink, 0.20 * a * edge)
+            k.stroke(px, py, pen, qx, qy, pen, ink, a * edge, 0.8)
+        }
+        px = qx
+        py = qy
+    }
+}
+
+/// A dark plate with one line of text in the middle.
+fn App.pill(a: App, mut k: bloodstream.ink.Canvas, s: str, y: f32, size: f32, ink: bloodstream.ink.Rgb, u: f32) {
+    let w = a.type.width(s, size, size * 0.1) + 44.0
+    k.panel(640.0 - w * 0.5, y, w, 32.0, 16.0, PANEL, PANEL_LOW, 0.92 * u, 0.16 * u)
+    a.word(mut k, s, 640.0, y + 16.0 - size * 0.5, size, ink, u, .Middle)
+}
+
+pub fn App.draw(mut a: App, mut k: bloodstream.ink.Canvas) {
+    let mood = bloodstream.stage.mood(a.g, a.frame)
+    if a.mode == PAUSE { mood.grey = 0.55; mood.exposure = 0.55 }
+    if a.mode == END { mood.exposure *= 0.55 }
+    if a.mode == PLAY && a.frozen { mood.grey = 0.38; mood.tint = bloodstream.ink.rgb(0.90, 0.97, 1.12) }
+    let shake = a.g.shake * a.g.shake * 13.0
+    k.begin(mood, (a.clock * 71.0).sin() * shake, (a.clock * 83.0).cos() * shake)
+    bloodstream.stage.world(mut k, a.g)
+    if a.mode == PLAY { a.ghost(mut k) }
+    k.steady()
+    match a.mode {
+        TITLE => a.title(mut k)
+        PLAY => { a.hud(mut k); if !a.g.offer.is_empty() { a.cards_of_memory(mut k) } }
+        BOOK => a.book(mut k)
+        PAUSE => {
+            a.hud(mut k)
+            k.wash(BLACK, 0.35)
+            k.stroke(420.0, 262.0, 34.0, 860.0, 262.0, 34.0, BLACK, 0.70, 60.0)
+            a.word(mut k, "HEART ON HOLD", 640.0, 242.0, 40.0, INK, 1.0, .Middle)
+            a.lines(mut k)
+        }
+        _ => a.end(mut k)
+    }
+    k.wash(BLACK, a.veil)
+}
+
+fn reach_ring(mut k: bloodstream.ink.Canvas, x: f32, y: f32, r: f32, ink: bloodstream.ink.Rgb, a: f32) {
+    if r < 1.0 || r > 900.0 { return }
+    k.stroke(x, y, r - 3.0, x, y, r - 3.0, ink, 0.05 * a, 6.0)
+    k.ring(x, y, r, 1.6, ink, 0.72 * a, 1.0, false)
+}
+
+/// The cell about to be placed, the reach of a chosen one, and partners it could fuse with.
+fn App.ghost(mut a: App, mut k: bloodstream.ink.Canvas) {
+    if a.chosen_at() is .Some(i) {
+        let t = a.g.guards[i]
+        reach_ring(mut k, t.x, t.y, t.stat.range, COOL, 1.0)
+        let sheet = a.sheet()
+        let mates = a.g.mates(i)
+        for n in 0..mates.len() {
+            let o = a.g.guards[mates[n]]
+            let on = n < 3 && option_box(sheet, n).has(a.x, a.y)
+            let u: f32 = if on { 1.0 } else { 0.45 + 0.2 * (a.clock * 4.0).sin() }
+            k.beam(t.x, t.y, 3.0, o.x, o.y, 3.0, GOLD, 0.30 * u)
+            k.ring(o.x, o.y, 25.0, 1.6, GOLD, 0.25 + 0.55 * u, 1.0, true)
+        }
+        if t.level < 3 {
+            for n in 0..a.options(i) { if option_box(sheet, n).has(a.x, a.y) { reach_ring(mut k, t.x, t.y, bloodstream.cast.stat(t.kind, t.level + 1, if t.level == 2 { n + 1 } else { 0 }).range * (1.0 + 0.12 * a.g.known[4].to_f32()), GOLD, 0.8) } }
+        }
+    }
+    if a.over_panel() { return }
+    let .Some(kind) = a.build else { return }
+    let bad = a.g.refuse(a.x, a.y) is .Some(_) || a.g.energy < a.g.price(bloodstream.cast.stat(kind, 1, 0).cost)
+    let ink = if bad { HOT } else { COOL }
+    reach_ring(mut k, a.x, a.y, bloodstream.cast.stat(kind, 1, 0).range * (1.0 + 0.12 * a.g.known[4].to_f32()), ink, 1.0)
+    if kind < bloodstream.cast.FIGHTERS {
+        // Show who this cell could one day fuse with.
+        for t in a.g.guards {
+            if t.kind < bloodstream.cast.FIGHTERS && t.kind != kind && std.f32.hypot(t.x - a.x, t.y - a.y) <= bloodstream.cast.FUSE_REACH {
+                k.beam(a.x, a.y, 6.0, t.x, t.y, 6.0, GOLD, 0.45)
+                a.word(mut k, bloodstream.cast.cell_name(bloodstream.cast.fusion(kind, t.kind)), (a.x + t.x) * 0.5, (a.y + t.y) * 0.5 - 34.0, 7.0, GOLD, 0.95, .Middle)
+            }
+        }
+    }
+    bloodstream.stage.guard(mut k, kind, a.x, a.y, 18.0, 1, a.clock * 0.6, 0.0, 0.0, false, a.clock, 0.0, if bad { 0.35 } else { 0.95 }, [])
+}
+
+fn little_heart(mut k: bloodstream.ink.Canvas, x: f32, y: f32, s: f32, ink: bloodstream.ink.Rgb, a: f32) {
+    k.blob([bloodstream.ink.limb(x - s * 0.42, y - s * 0.28, s * 0.46, x, y + s * 0.62, s * 0.10), bloodstream.ink.limb(x + s * 0.42, y - s * 0.28, s * 0.46, x, y + s * 0.62, s * 0.10)], bloodstream.ink.Flesh { body: ink.dim(0.75), rim: ink.dim(1.1), alpha: a, edge: 2.5, melt: 2.0 })
+}
+
+fn App.hud(mut a: App, mut k: bloodstream.ink.Canvas) {
+    let g_wave = a.g.wave
+    k.panel(-20.0, 640.0, 1320.0, 100.0, 0.0, bloodstream.ink.rgb(0.010, 0.002, 0.004), BLACK, 0.80, 0.0)
+    // Life, energy, and what saving earns.
+    let lives = a.g.lives
+    k.panel(18.0, 14.0, 330.0, 40.0, 12.0, PANEL, PANEL_LOW, 0.86, 0.10)
+    let pump = 1.0 + a.g.thump * a.g.thump * 0.22
+    little_heart(mut k, 41.0, 33.0, 13.0 * pump, if lives > 6 { HOT } else { HOT.mix(GOLD, a.g.thump) }, 1.0)
+    a.word(mut k, "$lives", 60.0, 26.0, 16.0, INK, 1.0, .Left)
+    k.gon(122.0, 34.0, 10.0, 6.0, a.clock * 0.4, bloodstream.ink.rgb(1.5, 1.2, 0.5), bloodstream.ink.rgb(0.8, 0.42, 0.05), 1.0)
+    a.word(mut k, "${a.g.energy.max(0.0).to_u64()}", 140.0, 26.0, 16.0, GOLD, 1.0, .Left)
+    a.word(mut k, "INTEREST +${a.g.interest_now().to_u64()}", 336.0, 30.0, 8.0, SOFT, 1.0, .Right)
+    // Wave.
+    let title = bloodstream.map.title(a.g.which)
+    if a.g.endless { a.word(mut k, "$title   WAVE $g_wave, ENDLESS", 640.0, 20.0, 11.0, INK, 0.9, .Middle) }
+    else if g_wave > 0 { a.word(mut k, "$title   WAVE $g_wave OF ${bloodstream.cast.WAVES}", 640.0, 20.0, 11.0, INK, 0.9, .Middle) }
+    else { a.word(mut k, title, 640.0, 20.0, 11.0, INK, 0.9, .Middle) }
+    if !a.g.endless {
+        for i in 0..bloodstream.cast.WAVES {
+            let x = 640.0 + (i.to_f32() - 9.5) * 13.0
+            let on = i < g_wave
+            // Waves that end with a memory are marked in gold.
+            let ink = if bloodstream.cast.teaches(i + 1) { GOLD } else if on { HOT } else { SOFT }
+            k.line(x - 3.6, 42.0, x + 3.6, 42.0, 1.6, ink, if on { 1.0 } else { 0.34 })
+        }
+    }
+    let bar: f32 = 52.0
+    for f in a.g.foes {
+        if !bloodstream.cast.breed(f.kind).boss || bar > 100.0 { continue }
+        let u = (f.hp / f.max).clamp(0.0, 1.0)
+        k.panel(420.0, bar, 440.0, 40.0, 11.0, PANEL, PANEL_LOW, 0.88, 0.12)
+        k.line(440.0, bar + 10.0, 840.0, bar + 10.0, 4.0, BLACK, 0.7)
+        k.line(440.0, bar + 10.0, 440.0 + 400.0 * u, bar + 10.0, 2.8, bloodstream.game.gore(f.kind), 1.0)
+        a.word(mut k, bloodstream.cast.foe_name(f.kind), 640.0, bar + 22.0, 10.0, INK, 1.0, .Middle)
+        bar += 44.0
+    }
+    a.corner(mut k)
+    a.cards(mut k)
+    a.go_button(mut k)
+    if a.frozen && a.mode == PLAY && a.g.offer.is_empty() { a.pill(mut k, "TIME STANDS STILL. BUILD, THEN PRESS SPACE", if bar > 60.0 { bar + 8.0 } else { 62.0 }, 10.0, COOL, 1.0) }
+    a.news(mut k)
+    a.foe_card(mut k)
+    a.hints(mut k)
+    a.sheet_panel(mut k)
+    a.wave_card(mut k)
+    for q in a.g.coins {
+        let u = q.life.clamp(0.0, 1.0)
+        a.word(mut k, "+${q.amount.to_u64()}", q.x, q.y, 11.0, GOLD, u, .Middle)
+    }
+    if a.said > 0.0 {
+        let u = (a.said * 3.0).min(1.0)
+        a.word(mut k, a.saying, a.x.clamp(120.0, 1160.0), a.y - 46.0, 11.0, HOT.mix(INK, 0.3), u, .Middle)
+    }
+}
+
+/// Corner buttons: pause, speed, sound, full screen, cell book.
+fn App.corner(mut a: App, mut k: bloodstream.ink.Canvas) {
+    let tip = ["PAUSE   P", "SPEED   TAB", "SOUND   M", "FULL SCREEN   F", "CELL BOOK   B"]
+    for i in 0..DOTS {
+        let b = dot(i)
+        let w = a.near(i, b)
+        plate(mut k, b, w, 0.85)
+        let x = b.x + 17.0
+        let y = b.y + 17.0 - w * 1.5
+        let on = INK
+        match i {
+            0 => { k.line(x - 4.0, y - 6.0, x - 4.0, y + 6.0, 1.7, on, 1.0); k.line(x + 4.0, y - 6.0, x + 4.0, y + 6.0, 1.7, on, 1.0) }
+            1 => a.word(mut k, "${a.speed}X", x + 1.0, y - 5.5, 11.0, if a.speed > 1 { GOLD } else { on }, 1.0, .Middle)
+            2 => {
+                let c = if a.muted { SOFT } else { on }
+                k.stroke(x - 6.0, y, 2.4, x - 1.0, y, 5.2, c, 1.0, 0.8)
+                if a.muted { k.line(x + 3.0, y - 3.5, x + 9.0, y + 3.5, 1.1, HOT, 1.0); k.line(x + 9.0, y - 3.5, x + 3.0, y + 3.5, 1.1, HOT, 1.0) }
+                else { for r in [6.0f32, 10.0] { for s in 0..5u64 { let p = -0.7 + s.to_f32() * 0.28; k.line(x + p.cos() * r, y + p.sin() * r, x + (p + 0.28).cos() * r, y + (p + 0.28).sin() * r, 1.0, c, 1.0) } } }
+            }
+            3 => { for s in [-1.0f32, 1.0] { k.line(x + s * 6.0, y + s * 6.0, x + s * 1.0, y + s * 6.0, 1.2, on, 1.0); k.line(x + s * 6.0, y + s * 6.0, x + s * 6.0, y + s * 1.0, 1.2, on, 1.0) } }
+            _ => { k.line(x, y - 6.0, x, y + 6.0, 1.0, on, 1.0); for s in [-1.0f32, 1.0] { k.line(x, y - 6.0, x + s * 8.0, y - 7.5, 1.1, on, 1.0); k.line(x + s * 8.0, y - 7.5, x + s * 8.0, y + 5.0, 1.1, on, 1.0); k.line(x + s * 8.0, y + 5.0, x, y + 6.0, 1.1, on, 1.0) } }
+        }
+        if w > 0.6 { k.panel(1262.0 - 150.0, 56.0, 150.0, 24.0, 8.0, PANEL, PANEL_LOW, 0.95, 0.12); a.word(mut k, tip[i], 1262.0 - 75.0, 64.0, 7.4, INK, 1.0, .Middle) }
+    }
+}
+
+fn App.cards(mut a: App, mut k: bloodstream.ink.Canvas) {
+    let show: Option<u64> = .None
+    for i in 0..bloodstream.cast.CELLS {
+        let b = card(i)
+        let cost = a.g.price(bloodstream.cast.stat(i, 1, 0).cost)
+        let can = a.g.energy >= cost
+        let picked = a.build is .Some(p) && p == i
+        let w = a.near(5 + i, b)
+        if w > 0.5 { show = .Some(i) }
+        let lift = (if picked { 1.0f32 } else { w })
+        plate(mut k, b, lift, 0.95)
+        if picked { k.panel(b.x, b.y - 1.5, b.w, b.h, 11.0, COOL, COOL, 0.13, 0.9) }
+        let dim: f32 = if can { 1.0 } else { 0.34 }
+        bloodstream.stage.guard(mut k, i, b.x + 29.0, b.y + 27.0 - lift * 1.5, 15.0, 1, -0.5, a.g.thump * 0.25 * dim, 0.0, false, a.clock + i.to_f32() * 3.0, i.to_f32(), dim, [])
+        a.word(mut k, "${cost.to_u64()}", b.x + 56.0, b.y + 21.0 - lift * 1.5, 14.0, if can { GOLD } else { SOFT }, if can { 1.0 } else { 0.6 }, .Left)
+        a.word(mut k, "${i + 1}", b.x + b.w - 8.0, b.y + 7.0 - lift * 1.5, 7.0, SOFT, 0.9, .Right)
+        bloodstream.stage.badge(mut k, bloodstream.cast.family(i).0, b.x + b.w - 11.0, b.y + 29.0 - lift * 1.5, 4.6, dim.max(0.5))
+        a.word(mut k, bloodstream.cast.cell_name(i), b.x + b.w * 0.5, b.y + 49.0 - lift * 1.5, 6.6, INK, if can { 0.92 } else { 0.5 }, .Middle)
+    }
+    let .Some(i) = show else { return }
+    let says = bloodstream.cast.cell_says(i)
+    let fam = bloodstream.cast.family(i).0
+    let w = std.f32.max(a.type.width(says, 10.0, 1.0) + 40.0, 300.0)
+    let x = (card(i).x + 57.0 - w * 0.5).clamp(12.0, 1268.0 - w)
+    let h: f32 = if fam < 3 { 70.0 } else { 52.0 }
+    k.panel(x, 636.0 - h, w, h, 11.0, PANEL, PANEL_LOW, 0.97, 0.16)
+    a.word(mut k, bloodstream.cast.cell_name(i), x + w * 0.5, 646.0 - h, 11.0, GOLD, 1.0, .Middle)
+    a.word(mut k, says, x + w * 0.5, 667.0 - h, 10.0, INK, 1.0, .Middle)
+    if fam < 3 {
+        bloodstream.stage.badge(mut k, fam, x + w * 0.5 - 104.0, 692.0 - h, 5.0, 1.0)
+        a.word(mut k, "50% MORE AGAINST ${bloodstream.cast.CLASSES[fam]}", x + w * 0.5 + 8.0, 688.0 - h, 8.0, bloodstream.stage.class_ink(fam), 1.0, .Middle)
+    }
+}
+
+/// The kinds in a wave with their totals, in order of arrival.
+fn App.roster(a: App, n: u64) -> Vec<bloodstream.cast.Group> {
+    let out: Vec<bloodstream.cast.Group> = []
+    for q in bloodstream.cast.wave(a.g.which, n) {
+        let known = false
+        for i in 0..out.len() {
+            if out[i].kind != q.kind { continue }
+            known = true
+            out[i].count += q.count
+            out[i].slime = out[i].slime || q.slime
+            out[i].medic = out[i].medic || q.medic
+            out[i].dormant = out[i].dormant || q.dormant
+        }
+        if !known { out.push(q) }
+    }
+    out
+}
+
+fn App.go_button(mut a: App, mut k: bloodstream.ink.Canvas) {
+    let call = a.g.can_call()
+    let w = a.near(13, GO)
+    plate(mut k, GO, if call { w } else { 0.0 }, 0.95)
+    let y = GO.y - (if call { w * 1.5 } else { 0.0 })
+    let last = a.g.wave >= bloodstream.cast.WAVES && !a.g.endless
+    if a.g.state >= bloodstream.game.WON || last || !call {
+        // What is still on its way.
+        let left = a.g.due.len() + a.g.foes.len()
+        a.word(mut k, "INVADERS LEFT", GO.x + 20.0, y + 13.0, 9.0, SOFT, 1.0, .Left)
+        a.word(mut k, "$left", GO.x + 20.0, y + 32.0, 18.0, INK, 1.0, .Left)
+        trace(mut k, GO.x + 92.0, y + 46.0, 134.0, 19.0, a.g.beat, HOT, 0.9, a.g.state == bloodstream.game.LOST)
+        return
+    }
+    let glow = 0.5 + 0.5 * a.g.thump
+    let bonus = a.g.hurry().to_u64()
+    if a.g.wave == 0 { a.word(mut k, "START THE INFECTION", GO.x + 16.0, y + 11.0, 9.6, INK.mix(GOLD, glow), 1.0, .Left) }
+    else { a.word(mut k, "NEXT WAVE NOW +$bonus", GO.x + 16.0, y + 11.0, 9.0, INK.mix(GOLD, glow), 1.0, .Left) }
+    a.word(mut k, "ENTER", GO.x + GO.w - 12.0, y + 12.0, 6.6, SOFT, 1.0, .Right)
+    let x = GO.x + 30.0
+    let list = a.roster(a.g.wave + 1)
+    for i in 0..std.num.min(list.len(), 4) {
+        let q = list[i]
+        let long = q.kind == bloodstream.cast.SPIRAL || q.kind == bloodstream.cast.WORM || q.kind == bloodstream.cast.ROD
+        mug(mut k, q.kind, x + (if long { 5.0f32 } else { 0.0f32 }), y + 41.0, if long { 5.0 } else { 7.5 }, a.clock)
+        a.word(mut k, "${q.count}", x + (if long { 23.0f32 } else { 14.0f32 }), y + 37.0, 8.0, bloodstream.stage.class_ink(bloodstream.cast.breed(q.kind).class).mix(INK, 0.35), 1.0, .Left)
+        x += 54.0
+    }
+    if a.g.wave > 0 && a.g.state == bloodstream.game.REST {
+        let u = (a.g.rest / 16.0).clamp(0.0, 1.0)
+        k.line(GO.x + 14.0, y + GO.h - 4.0, GO.x + 14.0 + (GO.w - 28.0) * u, y + GO.h - 4.0, 1.4, GOLD, 0.9)
+    }
+}
+
+/// Pointing at the wave button shows exactly who is coming and what beats them.
+fn App.wave_card(mut a: App, mut k: bloodstream.ink.Canvas) {
+    if a.warm[13] < 0.4 || a.mode != PLAY { return }
+    if a.g.wave >= bloodstream.cast.WAVES && !a.g.endless { return }
+    let list = a.roster(a.g.wave + 1)
+    let h = 34.0 + list.len().to_f32() * 34.0
+    let x: f32 = 20.0
+    let y = 636.0 - h
+    k.panel(x, y, 356.0, h, 12.0, PANEL, PANEL_LOW, 0.97, 0.16)
+    a.word(mut k, "WAVE ${a.g.wave + 1}", x + 16.0, y + 11.0, 10.0, GOLD, 1.0, .Left)
+    for i in 0..list.len() {
+        let q = list[i]
+        let row = y + 32.0 + i.to_f32() * 34.0
+        let class = bloodstream.cast.breed(q.kind).class
+        let long = q.kind == bloodstream.cast.SPIRAL || q.kind == bloodstream.cast.WORM
+        mug(mut k, q.kind, x + 30.0, row + 13.0, if long { 6.0 } else { 9.0 }, a.clock)
+        a.word(mut k, "${q.count} ${bloodstream.cast.foe_name(q.kind)}", x + 62.0, row + 3.0, 8.6, INK, 1.0, .Left)
+        let hp = bloodstream.cast.breed(q.kind).hp * (if bloodstream.cast.breed(q.kind).boss { bloodstream.cast.boss_scale(a.g.which, a.g.wave + 1) } else { bloodstream.cast.toughness(a.g.which, a.g.wave + 1) })
+        a.word(mut k, "${hp.to_u64()} HEALTH", x + 62.0, row + 17.0, 6.8, SOFT, 1.0, .Left)
+        if q.slime { a.word(mut k, "SLIME COAT", x + 160.0, row + 17.0, 6.8, bloodstream.ink.rgb(0.5, 1.2, 0.8), 1.0, .Left) }
+        if q.medic { a.word(mut k, "HEALS OTHERS", x + 160.0, row + 17.0, 6.8, bloodstream.ink.rgb(0.5, 1.4, 0.5), 1.0, .Left) }
+        if q.dormant { a.word(mut k, "GETS UP AGAIN", x + 160.0, row + 17.0, 6.8, bloodstream.ink.rgb(1.0, 0.7, 1.5), 1.0, .Left) }
+        bloodstream.stage.badge(mut k, class, x + 334.0, row + 12.0, 6.0, 1.0)
+    }
+}
+
+/// A small portrait of an invader.
+fn mug(mut k: bloodstream.ink.Canvas, kind: u64, x: f32, y: f32, size: f32, t: f32) {
+    if kind == bloodstream.cast.WORM {
+        let parts: Vec<bloodstream.ink.Part> = []
+        for i in 0..5u64 { let u = i.to_f32() - 2.0; parts.push(bloodstream.ink.limb(x + u * size * 0.55, y + (u + t * 4.0).sin() * size * 0.35, size * 0.42, x + (u + 1.0) * size * 0.55, y + (u + 1.0 + t * 4.0).sin() * size * 0.35, size * 0.42)) }
+        k.blob(parts, bloodstream.ink.Flesh { body: bloodstream.ink.rgb(0.46, 0.34, 0.20), rim: bloodstream.ink.rgb(1.15, 0.95, 0.62), edge: 3.0, melt: 2.0 })
+        return
+    }
+    let f = bloodstream.game.Foe { id: 1u32, kind, e: 0, s: 0.0, o: 0.0, lean: 0.0, x, y, vx: 1.0, vy: 0.0, hp: 1.0, max: 1.0, size, pick: 0.1 }
+    bloodstream.stage.invader(mut k, f, t)
+}
+
+/// Pointing at an invader tells what it is, how it is doing and what beats it.
+fn App.foe_card(mut a: App, mut k: bloodstream.ink.Canvas) {
+    if a.mode != PLAY || a.over_panel() || a.build is .Some(_) { return }
+    let best: f32 = 16.0
+    let who: Option<u64> = .None
+    for i in 0..a.g.foes.len() {
+        let f = a.g.foes[i]
+        let d = std.f32.hypot(f.x - a.x, f.y - a.y) - f.size
+        if !f.held && f.hp > 0.0 && d < best { best = d; who = .Some(i) }
+    }
+    let .Some(i) = who else { return }
+    let f = a.g.foes[i]
+    let b = bloodstream.cast.breed(f.kind)
+    let x = (f.x + 26.0).clamp(10.0, 1010.0)
+    let y = (f.y - 84.0).clamp(60.0, 560.0)
+    k.ring(f.x, f.y, f.size + 8.0, 1.4, INK, 0.8, 1.0, false)
+    k.panel(x, y, 256.0, 64.0, 11.0, PANEL, PANEL_LOW, 0.94, 0.18)
+    a.word(mut k, bloodstream.cast.foe_name(f.kind), x + 14.0, y + 11.0, 10.0, bloodstream.game.gore(f.kind).mix(INK, 0.4), 1.0, .Left)
+    a.word(mut k, "${f.hp.max(1.0).to_u64()} OF ${f.max.to_u64()}", x + 242.0, y + 12.0, 8.0, INK, 1.0, .Right)
+    bloodstream.stage.badge(mut k, b.class, x + 20.0, y + 35.0, 4.6, 1.0)
+    a.word(mut k, match b.class { 0 => "NEUTROPHILS AND MACROPHAGES BEAT IT", 1 => "B CELLS AND KILLER T BEAT IT", _ => "PLATELETS AND MAST CELLS BEAT IT" }, x + 32.0, y + 32.0, 6.4, INK, 1.0, .Left)
+    let armour = (b.armour * bloodstream.cast.armour_at(a.g.wave) - f.rip).max(0.0).to_u64()
+    if armour > 0 { a.word(mut k, "ARMOUR $armour", x + 14.0, y + 47.0, 6.8, SOFT, 1.0, .Left) }
+    else { a.word(mut k, bloodstream.cast.foe_says(f.kind), x + 14.0, y + 47.0, 6.8, SOFT, 1.0, .Left) }
+}
+
+/// "1 BEAT", "2 BEATS", "HALF A BEAT".
+fn pace_text(every: u64) -> str { match every { 1 => "4 TIMES A BEAT", 2 => "TWICE A BEAT", 4 => "EVERY BEAT", 8 => "EVERY 2 BEATS", _ => "EVERY 4 BEATS" } }
+
+fn App.sheet_panel(mut a: App, mut k: bloodstream.ink.Canvas) {
+    let .Some(i) = a.chosen_at() else { return }
+    let t = a.g.guards[i]
+    let s = a.sheet()
+    let q = t.stat
+    k.panel(s.x, s.y, s.w, s.h, 13.0, PANEL, PANEL_LOW, 0.96, 0.20)
+    a.word(mut k, bloodstream.cast.cell_name(t.kind), s.x + 14.0, s.y + 13.0, 11.0, if t.level > 3 { GOLD } else { INK }, 1.0, .Left)
+    if t.level == 3 { a.word(mut k, bloodstream.cast.path_name(t.kind, t.path), s.x + 20.0 + a.type.width(bloodstream.cast.cell_name(t.kind), 11.0, 1.1), s.y + 16.0, 7.0, GOLD, 1.0, .Left) }
+    if t.level < 4 { for n in 0..3u64 { k.disc(s.x + s.w - 38.0 + n.to_f32() * 11.0, s.y + 18.0, 2.8, if n < t.level { GOLD } else { SOFT }, if n < t.level { 1.0 } else { 0.35 }) } }
+    // What it does, in plain numbers.
+    if q.form == bloodstream.cast.IDLE {
+        let line = if q.earn > 0.0 { if q.bank > 0.0 { "MAKES ${q.earn.to_u64()} A WAVE, 4% MORE INTEREST" } else { "MAKES ${q.earn.to_u64()} ENERGY EVERY WAVE" } }
+            else if q.aid > 0.0 { "NEIGHBOURS ${(q.rate * 100.0).round().to_u64()}% FASTER, ${(q.aid * 100.0).round().to_u64()}% HARDER" } else { "NEIGHBOURS ${(q.rate * 100.0).round().to_u64()}% FASTER" }
+        a.word(mut k, line, s.x + 14.0, s.y + 34.0, 7.4, INK, 1.0, .Left)
+    } else {
+        let times = if q.shots > 1 { " X${q.shots}" } else { "" }
+        a.word(mut k, "DAMAGE ${q.hurt.to_u64()}$times ${pace_text(q.every)}", s.x + 14.0, s.y + 34.0, 7.4, INK, 1.0, .Left)
+        a.word(mut k, "DEALT ${t.done.to_u64()}   KILLS ${t.kills}${if t.rate > 1.0 { "   HELPED" } else { "" }}", s.x + 14.0, s.y + 49.0, 7.0, SOFT, 1.0, .Left)
+        if q.fam.0 < 3 { bloodstream.stage.badge(mut k, q.fam.0, s.x + s.w - 18.0, s.y + 50.0, 4.6, 1.0) }
+        if q.fam.1 < 3 && q.fam.1 != q.fam.0 { bloodstream.stage.badge(mut k, q.fam.1, s.x + s.w - 32.0, s.y + 50.0, 4.6, 1.0) }
+    }
+    let b = aim_box(s)
+    if bloodstream.cast.picks_target(q) {
+        let w = a.near(14, b)
+        k.panel(b.x, b.y, b.w, b.h, 8.0, bloodstream.ink.rgb(0.05, 0.07, 0.13).dim(0.8 + w), bloodstream.ink.rgb(0.02, 0.03, 0.06), 1.0, 0.12 + w * 0.4)
+        a.word(mut k, "HITS ${bloodstream.cast.RULES[t.rule]}", b.x + 10.0, b.y + 10.0, 8.0, COOL.mix(INK, 0.5), 1.0, .Left)
+        a.word(mut k, "T", b.x + b.w - 8.0, b.y + 11.0, 6.0, SOFT, 1.0, .Right)
+    }
+    let c = sell_box(s)
+    let w = a.near(15, c)
+    k.panel(c.x, c.y, c.w, c.h, 8.0, bloodstream.ink.rgb(0.16, 0.03, 0.04).dim(0.6 + w), PANEL_LOW, 1.0, 0.12 + w * 0.4)
+    a.word(mut k, "${if t.fresh { "UNDO" } else { "SELL" }} ${a.g.refund(i).to_u64()}", c.x + 9.0, c.y + 10.0, 8.0, INK, 1.0, .Left)
+    a.word(mut k, "X", c.x + c.w - 7.0, c.y + 11.0, 6.0, SOFT, 1.0, .Right)
+    let n = a.options(i)
+    if n == 0 {
+        let line = if t.level > 3 { bloodstream.cast.cell_says(t.kind) } else if t.kind >= bloodstream.cast.FIGHTERS { "FULLY GROWN" } else { "GROW ANOTHER KIND BESIDE IT TO FUSE" }
+        a.word(mut k, line, s.x + 14.0, s.y + 112.0, 7.2, GOLD, 0.95, .Left)
+        return
+    }
+    let mates = a.g.mates(i)
+    for m in 0..n {
+        let b = option_box(s, m)
+        let w = a.near(16 + m, b)
+        let path: u64 = if t.level == 2 { m + 1 } else { 0 }
+        let fused = if t.level == 3 { bloodstream.cast.fusion(t.kind, a.g.guards[mates[m]].kind) } else { 0 }
+        let cost = if t.level == 3 { a.g.fuse_price() } else { a.g.price(bloodstream.cast.stat(t.kind, t.level + 1, path).cost) }
+        let can = a.g.energy >= cost
+        let warm = if t.level == 3 { bloodstream.ink.rgb(0.30, 0.05, 0.22) } else { bloodstream.ink.rgb(0.30, 0.16, 0.03) }
+        k.panel(b.x, b.y, b.w, b.h, 9.0, warm.dim(0.5 + w * 0.6), warm.dim(0.22), if can { 1.0 } else { 0.45 }, 0.16 + w * 0.4)
+        let ink = if can { GOLD } else { SOFT }
+        let name = match t.level { 1 => "UPGRADE", 2 => bloodstream.cast.path_name(t.kind, path), _ => bloodstream.cast.cell_name(fused) }
+        let says = match t.level { 1 => bloodstream.cast.second_says(t.kind), 2 => bloodstream.cast.path_says(t.kind, path), _ => bloodstream.cast.cell_says(fused) }
+        let dx: f32 = if t.level == 3 { 38.0 } else { 12.0 }
+        if t.level == 3 { bloodstream.stage.guard(mut k, fused, b.x + 19.0, b.y + 21.0, 10.0, 4, 0.0, 0.0, 0.0, false, a.clock, 0.0, if can { 1.0 } else { 0.4 }, []) }
+        a.word(mut k, if t.level == 3 { "FUSE: $name" } else { name.clone() }, b.x + dx, b.y + 9.0, 9.2, ink, 1.0, .Left)
+        a.word(mut k, "${cost.to_u64()}", b.x + b.w - 10.0, b.y + 9.0, 9.2, ink, 1.0, .Right)
+        a.word(mut k, says, b.x + dx, b.y + 26.0, if t.level == 3 { 6.2 } else { 7.0 }, INK, if can { 0.95 } else { 0.6 }, .Left)
+        a.word(mut k, ["U", "I", "O"][m], b.x + b.w - 10.0, b.y + 27.0, 6.0, SOFT, 1.0, .Right)
+    }
+}
+
+/// Introduces each invader the first time it shows up.
+fn App.news(mut a: App, mut k: bloodstream.ink.Canvas) {
+    if a.g.news >= bloodstream.cast.FOES || a.g.news_age > 5.0 { return }
+    let u = (a.g.news_age * 3.5).min(1.0).min((5.0 - a.g.news_age) * 3.0).max(0.0)
+    let e = 1.0 - (1.0 - u) * (1.0 - u)
+    let says = bloodstream.cast.foe_says(a.g.news)
+    let w = a.type.width(says, 8.4, 0.84) + 116.0
+    let x = 18.0 - (1.0 - e) * (w + 40.0)
+    k.panel(x, 64.0, w, 54.0, 12.0, PANEL, PANEL_LOW, 0.92, 0.16)
+    mug(mut k, a.g.news, x + 34.0, 91.0, 12.0, a.clock)
+    a.word(mut k, bloodstream.cast.foe_name(a.g.news), x + 66.0, 74.0, 11.0, bloodstream.game.gore(a.g.news).mix(INK, 0.35), 1.0, .Left)
+    a.word(mut k, says, x + 66.0, 97.0, 8.4, INK, 0.9, .Left)
+    bloodstream.stage.badge(mut k, bloodstream.cast.breed(a.g.news).class, x + w - 20.0, 80.0, 6.0, 1.0)
+}
+
+fn App.hints(mut a: App, mut k: bloodstream.ink.Canvas) {
+    if a.g.state >= bloodstream.game.WON || a.mode != PLAY { return }
+    let grown = false
+    for t in a.g.guards { if t.level == 3 { grown = true } }
+    let line = match a.hint {
+        0 => if a.build is .Some(_) { "NOW CLICK IN THE TISSUE, CLOSE TO THE STREAM" } else { "PICK A CELL BELOW. NEUTROPHILS ARE A GOOD START" }
+        1 => "PLACE A FEW MORE, THEN PRESS ENTER TO LET THE INFECTION IN"
+        2 => if a.g.foes.is_empty() { "" } else { "SPACE FREEZES TIME, AND YOU CAN KEEP BUILDING" }
+        3 => if a.g.energy >= 60.0 { "CLICK ONE OF YOUR CELLS TO MAKE IT STRONGER" } else { "" }
+        4 => "MATCH THE SHAPES: A CELL IS BEST AGAINST INVADERS WITH ITS OWN SHAPE"
+        5 => if grown { "TWO FULLY GROWN CELLS OF DIFFERENT KINDS CAN FUSE. PRESS B FOR ALL FIFTEEN" } else { "" }
+        _ => ""
+    }
+    if line == "" || a.chosen != 0u32 || !a.g.offer.is_empty() { return }
+    for i in 0..bloodstream.cast.CELLS + 1 { if a.warm[5 + i] > 0.4 { return } }
+    a.pill(mut k, line, 596.0, 10.0, INK, (a.hint_age * 2.0).min(1.0))
+}
+
+/// The choice after every fourth wave.
+fn App.cards_of_memory(mut a: App, mut k: bloodstream.ink.Canvas) {
+    let u = (a.card_age * 4.0).min(1.0)
+    k.wash(BLACK, 0.62 * u)
+    a.word(mut k, "THE BODY REMEMBERS", 640.0, 168.0, 34.0, INK, u, .Middle)
+    a.word(mut k, "CHOOSE ONE. IT LASTS UNTIL THE END", 640.0, 222.0, 10.0, SOFT, u, .Middle)
+    for i in 0..a.g.offer.len() {
+        let c = a.g.offer[i]
+        let b = memory(i)
+        let w = a.near(24 + i, b)
+        let rise = (1.0 - (a.card_age * 3.2 - i.to_f32() * 0.3).clamp(0.0, 1.0))
+        let y = b.y + rise * rise * 60.0 - w * 5.0
+        k.panel(b.x, y, b.w, b.h, 16.0, PANEL.mix(bloodstream.ink.rgb(0.22, 0.05, 0.12), w), PANEL_LOW.mix(bloodstream.ink.rgb(0.10, 0.01, 0.05), w), 0.98 * u, 0.16 + w * 0.4)
+        let x = b.x + b.w * 0.5
+        match c {
+            0 => bloodstream.stage.badge(mut k, 0, x, y + 58.0, 24.0, u)
+            1 => bloodstream.stage.badge(mut k, 1, x, y + 58.0, 24.0, u)
+            2 => bloodstream.stage.badge(mut k, 2, x, y + 58.0, 24.0, u)
+            6 => { for s in 0..2u64 { bloodstream.stage.guard(mut k, s, x - 28.0 + s.to_f32() * 56.0, y + 58.0, 20.0, 1, -0.5, 0.0, 0.0, false, a.clock, 1.0, u, []) } }
+            7 => { bloodstream.stage.guard(mut k, 3, x - 28.0, y + 58.0, 20.0, 1, -0.5, 0.0, 0.0, false, a.clock, 1.0, u, []); bloodstream.stage.guard(mut k, 5, x + 28.0, y + 58.0, 20.0, 1, -0.5, 0.0, 0.0, false, a.clock, 1.0, u, []) }
+            8 => { bloodstream.stage.guard(mut k, 2, x - 28.0, y + 58.0, 20.0, 1, -0.5, 0.0, 0.0, false, a.clock, 1.0, u, []); bloodstream.stage.guard(mut k, 4, x + 28.0, y + 58.0, 20.0, 1, -0.5, 0.0, 0.0, false, a.clock, 1.0, u, []) }
+            9 => bloodstream.stage.guard(mut k, 12, x, y + 58.0, 25.0, 4, -0.5, a.g.thump, 0.0, false, a.clock, 1.0, u, [])
+            10 => little_heart(mut k, x, y + 56.0, 26.0 + a.g.thump * 3.0, HOT, u)
+            4 => { for r in 0..3u64 { k.ring(x, y + 58.0, 12.0 + r.to_f32() * 11.0, 2.0, COOL, (0.9 - r.to_f32() * 0.25) * u, 1.0, true) } }
+            _ => { for s in 0..3u64 { k.gon(x - 26.0 + s.to_f32() * 26.0, y + 58.0 + (a.clock * 3.0 + s.to_f32()).sin() * 4.0, 13.0, 6.0, a.clock * 0.5, bloodstream.ink.rgb(1.5, 1.2, 0.5), bloodstream.ink.rgb(0.8, 0.42, 0.05), u) } }
+        }
+        a.word(mut k, bloodstream.cast.card_name(c), x, y + 106.0, 13.0, GOLD, u, .Middle)
+        // Two short lines beat one long one.
+        let says = if c == 11 { "${a.g.windfall().to_u64()} ENERGY RIGHT NOW" } else { bloodstream.cast.card_says(c).clone() }
+        a.wrap(mut k, says, x, y + 132.0, 8.0, 186.0, INK, u)
+        a.word(mut k, "${i + 1}", b.x + b.w - 14.0, y + 12.0, 8.0, SOFT, u, .Right)
+    }
+}
+
+/// Centred text broken over lines no wider than `room`.
+fn App.wrap(a: App, mut k: bloodstream.ink.Canvas, s: str, x: f32, y: f32, size: f32, room: f32, ink: bloodstream.ink.Rgb, u: f32) {
+    let line = ""
+    let row = y
+    for word in s.split(" ") {
+        let longer = if line == "" { "$word" } else { "$line $word" }
+        if a.type.width(longer, size, size * 0.1) > room && line != "" {
+            a.word(mut k, line, x, row, size, ink, u, .Middle)
+            row += size * 1.9
+            line = "$word"
+        } else { line = longer }
+    }
+    a.word(mut k, line, x, row, size, ink, u, .Middle)
+}
+
+/// Everything worth knowing on one page: what beats what, and all fifteen fusions.
+fn App.book(mut a: App, mut k: bloodstream.ink.Canvas) {
+    k.wash(bloodstream.ink.rgb(0.012, 0.0, 0.004), 0.88)
+    a.word(mut k, "CELL BOOK", 640.0, 26.0, 24.0, INK, 1.0, .Middle)
+    let eats = ["NEUTROPHIL, MACROPHAGE", "B CELL, KILLER T", "PLATELET, MAST CELL"]
+    for i in 0..3u64 {
+        let x = 60.0 + i.to_f32() * 396.0
+        k.panel(x, 66.0, 368.0, 58.0, 12.0, PANEL, PANEL_LOW, 1.0, 0.14)
+        a.word(mut k, eats[i], x + 16.0, 77.0, 9.4, INK, 1.0, .Left)
+        bloodstream.stage.badge(mut k, i, x + 24.0, 106.0, 5.6, 1.0)
+        a.word(mut k, "50% MORE ON ${bloodstream.cast.CLASSES[i]}", x + 38.0, 102.0, 7.4, bloodstream.stage.class_ink(i), 1.0, .Left)
+        bloodstream.stage.badge(mut k, (i + 1) % 3, x + 246.0, 106.0, 5.6, 0.6)
+        a.word(mut k, "30% LESS", x + 260.0, 102.0, 7.4, SOFT, 1.0, .Left)
+    }
+    a.word(mut k, "FUSE TWO FULLY GROWN CELLS THAT STAND TOGETHER. A FUSED CELL KEEPS THE BEST MATCH OF BOTH", 640.0, 138.0, 8.4, GOLD, 1.0, .Middle)
+    for n in 0..15u64 {
+        let kind = bloodstream.cast.FUSED + n
+        let (p, q) = bloodstream.cast.parents(kind)
+        let x = 60.0 + (n % 3).to_f32() * 396.0
+        let y = 160.0 + (n / 3).to_f32() * 100.0
+        k.panel(x, y, 368.0, 90.0, 12.0, PANEL, PANEL_LOW, 1.0, 0.12)
+        bloodstream.stage.guard(mut k, kind, x + 46.0, y + 45.0, 22.0, 4, a.clock * 0.5, 0.0, 0.0, false, a.clock, n.to_f32(), 1.0, [])
+        a.word(mut k, bloodstream.cast.cell_name(kind), x + 92.0, y + 14.0, 12.0, GOLD, 1.0, .Left)
+        a.word(mut k, "${bloodstream.cast.cell_name(p)} + ${bloodstream.cast.cell_name(q)}", x + 92.0, y + 38.0, 7.6, INK, 1.0, .Left)
+        a.word(mut k, bloodstream.cast.cell_says(kind), x + 92.0, y + 60.0, 7.0, SOFT, 1.0, .Left)
+        let (f, h) = bloodstream.cast.family(kind)
+        bloodstream.stage.badge(mut k, f, x + 348.0, y + 20.0, 5.6, 1.0)
+        if h != f { bloodstream.stage.badge(mut k, h, x + 332.0, y + 20.0, 5.6, 1.0) } else { a.word(mut k, "X2", x + 338.0, y + 16.0, 8.0, bloodstream.stage.class_ink(f), 1.0, .Right) }
+    }
+    a.word(mut k, "CLICK ANYWHERE TO GO BACK", 640.0, 682.0, 9.0, SOFT, 1.0, .Middle)
+}
+
+fn App.lines(mut a: App, mut k: bloodstream.ink.Canvas) {
+    let menu = a.menu()
+    for i in 0..menu.len() {
+        let label = match menu[i] { RESUME => "KEEP GOING", AGAIN => if a.g.state == bloodstream.game.LOST { "TRY AGAIN" } else { "START THIS MAP AGAIN" }, ONWARD => "ON TO ${bloodstream.map.title(a.g.which + 1)}", ENDLESS => "KEEP THIS DEFENCE, GO ENDLESS", _ => "BACK TO THE BODY" }
+        let b = choice(i)
+        let w = a.near(28 + i, b)
+        plate(mut k, b, w, 0.985)
+        a.word(mut k, label, b.x + b.w * 0.5, b.y + 18.0 - w * 1.5, 14.0, INK.mix(GOLD, w), 1.0, .Middle)
+    }
+}
+
+fn App.end(mut a: App, mut k: bloodstream.ink.Canvas) {
+    let won = a.g.state == bloodstream.game.WON
+    let u = (a.end_age * 1.6).min(1.0)
+    k.wash(BLACK, 0.74 * u)
+    trace(mut k, 240.0, 226.0, 800.0, 60.0, a.clock * 1.3, if won { HOT } else { SOFT }, 0.9 * u, !won)
+    let head = if won { "STILL BEATING" } else { "FLATLINE" }
+    a.type.glow(mut k, head, 640.0, 108.0, 58.0, HOT, 0.20 * u, 20.0, 9.0, .Middle)
+    a.type.write(mut k, head, 640.0, 108.0, 58.0, INK, u, 3.0, 9.0, .Middle)
+    let kills = a.g.kills
+    if won {
+        for i in 0..3u64 { little_heart(mut k, 580.0 + i.to_f32() * 60.0, 274.0, 19.0 + (if i < a.stars() { a.g.thump * 3.0 } else { 0.0 }), if i < a.stars() { HOT } else { bloodstream.ink.rgb(0.16, 0.05, 0.06) }, u) }
+        a.word(mut k, "$kills INVADERS DESTROYED,  ${std.num.max(a.g.lives, 0)} LIVES LEFT", 640.0, 320.0, 12.0, INK, u, .Middle)
+    } else {
+        a.word(mut k, "THE HEART HELD UNTIL WAVE ${a.g.wave}", 640.0, 276.0, 14.0, INK, u, .Middle)
+        a.word(mut k, "$kills INVADERS DESTROYED,  YOUR BEST IS WAVE ${a.far[a.g.which]}", 640.0, 312.0, 10.0, SOFT, u, .Middle)
+    }
+    a.lines(mut k)
+}
+
+fn App.title(mut a: App, mut k: bloodstream.ink.Canvas) {
+    k.wash(bloodstream.ink.rgb(0.02, 0.0, 0.004), 0.62)
+    let beat = a.g.thump
+    trace(mut k, 120.0, 232.0, 1040.0, 104.0, a.g.beat, HOT, 0.62, false)
+    a.type.glow(mut k, "BLOODSTREAM", 640.0, 162.0, 80.0, HOT, 0.12 + beat * 0.16, 28.0, 15.0, .Middle)
+    a.type.write(mut k, "BLOODSTREAM", 640.0, 162.0, 80.0, bloodstream.ink.rgb(1.5 + beat * 0.6, 1.12, 1.04), 1.0, 3.7 + beat * 0.6, 15.0, .Middle)
+    k.stroke(330.0, 302.0, 16.0, 950.0, 302.0, 16.0, BLACK, 0.72, 26.0)
+    k.stroke(560.0, 417.0, 10.0, 720.0, 417.0, 10.0, BLACK, 0.66, 22.0)
+    a.word(mut k, "SOMETHING GOT INTO THE BLOOD. KEEP THE HEART BEATING.", 640.0, 296.0, 13.0, INK, 0.92, .Middle)
+    a.word(mut k, "CHOOSE WHERE TO FIGHT", 640.0, 412.0, 10.0, SOFT, 1.0, .Middle)
+    for i in 0..3u64 {
+        let b = part(i)
+        let w = a.near(32 + i, b)
+        plate(mut k, b, w, 0.96)
+        let y = b.y - w * 1.5
+        a.word(mut k, bloodstream.map.title(i), b.x + 22.0, y + 22.0, 19.0, INK.mix(GOLD, w), 1.0, .Left)
+        a.word(mut k, bloodstream.map.subtitle(i), b.x + 22.0, y + 54.0, 7.8, SOFT, 1.0, .Left)
+        a.word(mut k, match i { 0 => "GENTLE", 1 => "TOUGH", _ => "BRUTAL" }, b.x + 22.0, y + 86.0, 9.0, match i { 0 => bloodstream.ink.rgb(0.5, 1.2, 0.6), 1 => GOLD, _ => HOT }, 1.0, .Left)
+        if a.far[i] > 0 { a.word(mut k, "BEST WAVE ${a.far[i]}", b.x + 104.0, y + 87.0, 7.6, SOFT, 1.0, .Left) }
+        for s in 0..3u64 { little_heart(mut k, b.x + b.w - 70.0 + s.to_f32() * 23.0, y + 90.0, 8.0, if s < a.best[i] { HOT } else { bloodstream.ink.rgb(0.17, 0.05, 0.06) }, 1.0) }
+    }
+    a.word(mut k, "M SOUND     F FULL SCREEN     CMD Q QUIT", 640.0, 684.0, 8.0, SOFT, 0.9, .Middle)
+}
+
+/// Which cursor suits the spot under the pointer.
+pub fn App.pointer(a: App) -> u32 {
+    if a.mode == PLAY && !a.over_panel() && a.build is .Some(_) { return 1u32 }
+    for w in a.warm { if w > 0.6 { return 2u32 } }
+    if a.mode == PLAY && !a.over_panel() && a.g.guard_at(a.x, a.y) is .Some(_) { return 2u32 }
+    0u32
+}

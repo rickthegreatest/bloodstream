@@ -1,0 +1,121 @@
+/// Builds Bloodstream.app: folders, the program, its description, and an icon the game draws itself.
+namespace bloodstream.pack
+
+fn big(mut v: Vec<u8>, n: u32) { v.push((n >> 24).to_u8()); v.push(((n >> 16) & 255u32).to_u8()); v.push(((n >> 8) & 255u32).to_u8()); v.push((n & 255u32).to_u8()) }
+fn letters(mut v: Vec<u8>, s: [u8]) { for b in s { v.push(b) } }
+fn crc(bytes: [u8]) -> u32 {
+    let c: u32 = 0xFFFF_FFFFu32
+    for b in bytes { c = c ^ b.to_u32(); for _ in 0..8u64 { c = if (c & 1u32) != 0u32 { (c >> 1) ^ 0xEDB8_8320u32 } else { c >> 1 } } }
+    c ^ 0xFFFF_FFFFu32
+}
+fn chunk(mut out: Vec<u8>, name: [u8], data: [u8]) {
+    big(mut out, data.len().to_u32())
+    let body: Vec<u8> = []
+    for b in name { body.push(b) }
+    for b in data { body.push(b) }
+    for b in body { out.push(b) }
+    big(mut out, crc(body))
+}
+
+/// Shrinks the drawing to `n` pixels and cuts it to the rounded square Mac icons have.
+fn png(px: [u32], side: u64, n: u64) -> Vec<u8> {
+    let raw: Vec<u8> = []
+    let step = side.to_f32() / n.to_f32()
+    for y in 0..n {
+        raw.push(0u8)
+        for x in 0..n {
+            let r: f32 = 0.0
+            let g: f32 = 0.0
+            let b: f32 = 0.0
+            let a: f32 = 0.0
+            for s in 0..16u64 {
+                let fx = (x.to_f32() + ((s % 4).to_f32() + 0.5) / 4.0) * step
+                let fy = (y.to_f32() + ((s / 4).to_f32() + 0.5) / 4.0) * step
+                let half = side.to_f32() * 0.5
+                let arm = side.to_f32() * 0.402
+                let bend = side.to_f32() * 0.182
+                let qx = ((fx - half).abs() - arm + bend).max(0.0)
+                let qy = ((fy - half).abs() - arm + bend).max(0.0)
+                if std.f32.hypot(qx, qy) > bend { continue }
+                let c = px[fy.to_u64() * side + fx.to_u64()]
+                r += ((c >> 16) & 255u32).to_f32()
+                g += ((c >> 8) & 255u32).to_f32()
+                b += (c & 255u32).to_f32()
+                a += 1.0
+            }
+            let k = a.max(1.0)
+            raw.push((r / k).to_u8())
+            raw.push((g / k).to_u8())
+            raw.push((b / k).to_u8())
+            raw.push((a * 255.0 / 16.0).to_u8())
+        }
+    }
+    let out: Vec<u8> = [137u8, 80u8, 78u8, 71u8, 13u8, 10u8, 26u8, 10u8]
+    let head: Vec<u8> = []
+    big(mut head, n.to_u32())
+    big(mut head, n.to_u32())
+    for b in [8u8, 6u8, 0u8, 0u8, 0u8] { head.push(b) }
+    chunk(mut out, "IHDR", head)
+    chunk(mut out, "IDAT", std.compress.deflate.deflate_zlib_level(raw, 6u8))
+    chunk(mut out, "IEND", [])
+    out
+}
+
+fn portrait(mut k: bloodstream.ink.Canvas) {
+    k.begin(bloodstream.ink.Mood { bloom: 0.8, exposure: 1.05, vignette: 0.0 }, 0.0, 0.0)
+    k.panel(-20.0, -20.0, 1320.0, 1320.0, 0.0, bloodstream.ink.rgb(0.20, 0.012, 0.020), bloodstream.ink.rgb(0.045, 0.002, 0.008), 1.0, 0.0)
+    let dice = bloodstream.flow.Dice.new(5u32)
+    for i in 0..150u64 {
+        let p = dice.roll() * 6.2832
+        let d = 330.0 + dice.roll() * 420.0
+        let far = dice.roll()
+        k.cell(640.0 + p.cos() * d, 640.0 + p.sin() * d, 30.0 + far * 34.0, 0.45 + dice.roll() * 0.5, dice.roll() * 6.28, bloodstream.ink.rgb(0.42, 0.020, 0.022).dim(0.4 + far * 0.9), 1.0)
+        let _ = i
+    }
+    k.light(640.0, 640.0, 620.0, bloodstream.ink.rgb(1.0, 0.12, 0.08), 0.30)
+    bloodstream.stage.heart(mut k, 640.0, 690.0, 330.0, 0.25, 1.0, 0.0, 0.0)
+}
+
+pub fn app(binary: str, to: str) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } {
+    let k = bloodstream.ink.Canvas.new(1152, 1152)
+    portrait(mut k)
+    k.render()
+    let icon: Vec<u8> = []
+    for (name, n) in [("ic07", 128u64), ("ic08", 256u64), ("ic09", 512u64)] {
+        let art = png(k.out, 1152, n)
+        letters(mut icon, name)
+        big(mut icon, (art.len() + 8).to_u32())
+        for b in art { icon.push(b) }
+    }
+    let file: Vec<u8> = []
+    letters(mut file, "icns")
+    big(mut file, (icon.len() + 8).to_u32())
+    for b in icon { file.push(b) }
+    let about = """
+        <?xml version="1.0" encoding="UTF-8"?>
+        <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+        <plist version="1.0"><dict>
+        <key>CFBundleName</key><string>Bloodstream</string>
+        <key>CFBundleDisplayName</key><string>Bloodstream</string>
+        <key>CFBundleIdentifier</key><string>game.bloodstream</string>
+        <key>CFBundleExecutable</key><string>Bloodstream</string>
+        <key>CFBundleIconFile</key><string>Bloodstream</string>
+        <key>CFBundlePackageType</key><string>APPL</string>
+        <key>CFBundleShortVersionString</key><string>1.0</string>
+        <key>CFBundleVersion</key><string>1</string>
+        <key>LSMinimumSystemVersion</key><string>14.0</string>
+        <key>LSApplicationCategoryType</key><string>public.app-category.strategy-games</string>
+        <key>NSHighResolutionCapable</key><true/>
+        </dict></plist>
+        """
+    for dir in [to.clone(), "$to/Contents", "$to/Contents/MacOS", "$to/Contents/Resources"] { try { std.sys.Fs.create_dir(dir)? } catch { std.sys.IoError { .. } => {} } }
+    let plain: Vec<u8> = []
+    letters(mut plain, about)
+    let ok = try {
+        std.sys.Fs.write("$to/Contents/Info.plist", plain)?
+        std.sys.Fs.write("$to/Contents/Resources/Bloodstream.icns", file)?
+        let _ = std.sys.Fs.copy_file_with(binary, "$to/Contents/MacOS/Bloodstream", std.sys.CopyOptions {})?
+        true
+    } catch { std.sys.IoError { .. } => false }
+    std.sys.Stdio.eprintln(if ok { "packed $to" } else { "could not write $to" })
+}

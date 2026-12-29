@@ -1,0 +1,331 @@
+/// Everyone in the body and every number that decides a fight.
+namespace bloodstream.cast
+
+// ---- invaders ----------------------------------------------------------------------------------
+
+pub const COCCUS: u64 = 0
+pub const ROD: u64 = 1
+pub const VIRUS: u64 = 2
+pub const SICK: u64 = 3
+pub const SPIRAL: u64 = 4
+pub const SPORE: u64 = 5
+pub const WORM: u64 = 6
+pub const FAT: u64 = 7
+pub const PHAGE: u64 = 8
+pub const TUMOUR: u64 = 9
+pub const FOES: u64 = 10
+
+@derive(Copy) pub struct Breed { hp: f32, speed: f32, size: f32, pays: f32, bite: i32, armour: f32 = 0.0, boss: bool = false, class: u64 = 0 }
+
+pub fn breed(kind: u64) -> Breed {
+    match kind {
+        COCCUS => Breed { hp: 26.0, speed: 50.0, size: 9.5, pays: 5.0, bite: 1 }
+        ROD => Breed { hp: 34.0, speed: 84.0, size: 9.0, pays: 6.0, bite: 1 }
+        VIRUS => Breed { hp: 15.0, speed: 60.0, size: 8.5, pays: 3.0, bite: 1, class: 1 }
+        SICK => Breed { hp: 42.0, speed: 52.0, size: 11.0, pays: 5.0, bite: 1, class: 1 }
+        SPIRAL => Breed { hp: 105.0, speed: 62.0, size: 11.0, pays: 13.0, bite: 1 }
+        SPORE => Breed { hp: 150.0, speed: 38.0, size: 14.0, pays: 18.0, bite: 2, class: 2 }
+        WORM => Breed { hp: 105.0, speed: 34.0, size: 14.0, pays: 9.0, bite: 1, armour: 1.0, class: 2 }
+        FAT => Breed { hp: 430.0, speed: 29.0, size: 21.0, pays: 34.0, bite: 3, armour: 5.0, class: 2 }
+        PHAGE => Breed { hp: 3600.0, speed: 21.0, size: 30.0, pays: 220.0, bite: 12, armour: 3.0, boss: true, class: 1 }
+        _ => Breed { hp: 9000.0, speed: 15.0, size: 33.0, pays: 400.0, bite: 20, armour: 4.0, boss: true, class: 1 }
+    }
+}
+
+pub fn foe_name(kind: u64) -> str {
+    match kind {
+        COCCUS => "STAPH"
+        ROD => "E. COLI"
+        VIRUS => "VIRUS"
+        SICK => "INFECTED CELL"
+        SPIRAL => "SPIROCHETE"
+        SPORE => "FUNGUS"
+        WORM => "BLOOD WORM"
+        FAT => "CHOLESTEROL"
+        PHAGE => "THE PHAGE"
+        _ => "THE TUMOUR"
+    }
+}
+pub fn foe_says(kind: u64) -> str {
+    match kind {
+        COCCUS => "COMES IN CROWDS"
+        ROD => "FAST SWIMMER"
+        VIRUS => "BREEDS INSIDE RED BLOOD CELLS"
+        SICK => "KILL IT BEFORE IT BURSTS"
+        SPIRAL => "CORKSCREWS THROUGH CLOTS"
+        SPORE => "PUTS YOUR CELLS TO SLEEP"
+        WORM => "CUT IT AND BOTH HALVES LIVE"
+        FAT => "SHRUGS OFF SMALL SHOTS"
+        PHAGE => "LAYS VIRUSES AS IT WALKS"
+        _ => "GROWS UNTIL YOU CUT IT DOWN"
+    }
+}
+
+// ---- what beats what ---------------------------------------------------------------------------
+
+pub const CLASSES: [str; 3] = ["BACTERIA", "VIRUSES", "PARASITES"]
+/// Eaters beat bacteria, hunters beat viruses, inflamers beat parasites. Each struggles with one other.
+pub fn family(kind: u64) -> (u64, u64) {
+    if kind < FUSED { return (match kind { NEUTRO => 0, MACRO => 0, BCELL => 1, KILLER => 1, PLATE => 2, MAST => 2, _ => 9 }, 9) }
+    let (a, b) = parents(kind)
+    (family(a).0, family(b).0)
+}
+fn versus(f: u64, class: u64) -> f32 { if f > 2 { 1.0 } else if f == class { 1.5 } else if (f + 1) % 3 == class { 0.7 } else { 1.0 } }
+/// How well a cell of these families does against a class. Two of one family are true specialists.
+pub fn edge(f: (u64, u64), class: u64) -> f32 {
+    if f.0 == f.1 && f.0 == class { return 2.0 }
+    if f.1 > 2 { versus(f.0, class) } else { versus(f.0, class).max(versus(f.1, class)) }
+}
+
+// ---- defenders ---------------------------------------------------------------------------------
+
+pub const NEUTRO: u64 = 0
+pub const MACRO: u64 = 1
+pub const PLATE: u64 = 2
+pub const BCELL: u64 = 3
+pub const MAST: u64 = 4
+pub const KILLER: u64 = 5
+pub const HELPER: u64 = 6
+pub const MARROW: u64 = 7
+/// Cells you can buy.
+pub const CELLS: u64 = 8
+/// Cells that fight, and so can fuse.
+pub const FIGHTERS: u64 = 6
+/// The first fused cell; fifteen follow, one for every pair.
+pub const FUSED: u64 = 8
+pub const KINDS: u64 = 23
+
+pub fn fusion(a: u64, b: u64) -> u64 {
+    let lo = std.num.min(a, b)
+    let hi = std.num.max(a, b)
+    FUSED + lo * (11 - lo) / 2 + hi - lo - 1
+}
+pub fn parents(kind: u64) -> (u64, u64) {
+    for a in 0..FIGHTERS { for b in a + 1..FIGHTERS { if fusion(a, b) == kind { return (a, b) } } }
+    (kind, kind)
+}
+
+pub const SHOT: u32 = 0
+pub const GRAB: u32 = 1
+pub const WEB: u32 = 2
+pub const HOME: u32 = 3
+pub const BURST: u32 = 4
+pub const LANCE: u32 = 5
+pub const CHAIN: u32 = 6
+pub const SNIPE: u32 = 7
+pub const IDLE: u32 = 8
+
+fn nobody() -> (u64, u64) { (9, 9) }
+
+/// Everything one cell does. `every` counts sixteenth notes, so the whole defence plays in time.
+@derive(Copy) pub struct Stat {
+    form: u32 = IDLE, cost: f32 = 0.0, range: f32 = 0.0, hurt: f32 = 0.0, every: u64 = 4, fam: (u64, u64) = nobody(),
+    /// Targets at once, radius of a blast, jumps of a spark.
+    shots: u64 = 1, splash: f32 = 0.0, jumps: u64 = 0,
+    /// Slows by this share, stops for this many beats, throws back this far.
+    chill: f32 = 0.0, stun: f32 = 0.0, push: f32 = 0.0,
+    /// Damage per beat that stacks, extra damage taken by the target, armour ignored and torn off.
+    venom: f32 = 0.0, mark: f32 = 0.0, pierce: f32 = 0.0, rip: f32 = 0.0,
+    /// Grows per hit on one target, grows per kill, kills outright below this health, blast on a kill.
+    ramp: f32 = 0.0, feast: f32 = 0.0, cull: f32 = 0.0, boom: f32 = 0.0,
+    /// For neighbours: speed and damage. For the purse: per wave, per kill, on savings.
+    rate: f32 = 0.0, aid: f32 = 0.0, earn: f32 = 0.0, loot: f32 = 0.0, bank: f32 = 0.0,
+}
+
+pub fn stat(k: u64, level: u64, path: u64) -> Stat {
+    let q = raw(k, level, path)
+    q.fam = family(k)
+    q
+}
+
+fn raw(k: u64, level: u64, path: u64) -> Stat {
+    match k {
+        NEUTRO => match level {
+            1 => Stat { form: SHOT, cost: 50.0, range: 128.0, hurt: 13.0, every: 4 }
+            2 => Stat { form: SHOT, cost: 60.0, range: 140.0, hurt: 13.0, every: 2 }
+            _ => if path == 1 { Stat { form: SHOT, cost: 150.0, range: 158.0, hurt: 14.0, every: 2, shots: 3 } }
+                 else { Stat { form: SHOT, cost: 150.0, range: 236.0, hurt: 84.0, every: 4, pierce: 1.0 } }
+        }
+        MACRO => match level {
+            1 => Stat { form: GRAB, cost: 80.0, range: 98.0, hurt: 62.0, every: 8 }
+            2 => Stat { form: GRAB, cost: 90.0, range: 110.0, hurt: 95.0, every: 8, shots: 2 }
+            _ => if path == 1 { Stat { form: GRAB, cost: 180.0, range: 124.0, hurt: 120.0, every: 8, shots: 4 } }
+                 else { Stat { form: GRAB, cost: 180.0, range: 124.0, hurt: 600.0, every: 8 } }
+        }
+        PLATE => match level {
+            1 => Stat { form: WEB, cost: 70.0, range: 92.0, hurt: 4.0, every: 4, chill: 0.42 }
+            2 => Stat { form: WEB, cost: 70.0, range: 106.0, hurt: 8.0, every: 4, chill: 0.52 }
+            _ => if path == 1 { Stat { form: WEB, cost: 160.0, range: 120.0, hurt: 14.0, every: 4, chill: 0.60, stun: 1.2 } }
+                 else { Stat { form: WEB, cost: 160.0, range: 120.0, hurt: 14.0, every: 4, chill: 0.55, rip: 0.8, venom: 5.0 } }
+        }
+        BCELL => match level {
+            1 => Stat { form: HOME, cost: 110.0, range: 250.0, hurt: 34.0, every: 8, mark: 0.30 }
+            2 => Stat { form: HOME, cost: 110.0, range: 275.0, hurt: 36.0, every: 4, mark: 0.30 }
+            _ => if path == 1 { Stat { form: HOME, cost: 210.0, range: 310.0, hurt: 38.0, every: 4, shots: 3, mark: 0.30 } }
+                 else { Stat { form: HOME, cost: 210.0, range: 310.0, hurt: 40.0, every: 4, shots: 2, mark: 0.75 } }
+        }
+        MAST => match level {
+            1 => Stat { form: BURST, cost: 130.0, range: 104.0, hurt: 34.0, every: 8 }
+            2 => Stat { form: BURST, cost: 130.0, range: 116.0, hurt: 58.0, every: 8 }
+            _ => if path == 1 { Stat { form: BURST, cost: 230.0, range: 134.0, hurt: 92.0, every: 8, push: 18.0 } }
+                 else { Stat { form: BURST, cost: 230.0, range: 128.0, hurt: 56.0, every: 8, venom: 14.0 } }
+        }
+        KILLER => match level {
+            1 => Stat { form: LANCE, cost: 180.0, range: 300.0, hurt: 110.0, every: 16 }
+            2 => Stat { form: LANCE, cost: 180.0, range: 330.0, hurt: 100.0, every: 8 }
+            _ => if path == 1 { Stat { form: LANCE, cost: 300.0, range: 350.0, hurt: 88.0, every: 4 } }
+                 else { Stat { form: LANCE, cost: 300.0, range: 420.0, hurt: 380.0, every: 16, pierce: 1.0 } }
+        }
+        HELPER => match level {
+            1 => Stat { cost: 110.0, range: 104.0, rate: 0.18 }
+            2 => Stat { cost: 120.0, range: 120.0, rate: 0.28 }
+            _ => if path == 1 { Stat { cost: 190.0, range: 134.0, rate: 0.50 } } else { Stat { cost: 190.0, range: 134.0, rate: 0.28, aid: 0.30 } }
+        }
+        MARROW => match level {
+            1 => Stat { cost: 100.0, earn: 30.0 }
+            2 => Stat { cost: 130.0, earn: 66.0 }
+            _ => if path == 1 { Stat { cost: 220.0, earn: 130.0 } } else { Stat { cost: 220.0, earn: 66.0, bank: 0.04 } }
+        }
+        // Fused cells, in the order `fusion` numbers them.
+        8 => Stat { form: GRAB, range: 156.0, hurt: 320.0, every: 4, shots: 4, feast: 0.01 }
+        9 => Stat { form: SHOT, range: 200.0, hurt: 70.0, every: 4, shots: 4, splash: 42.0, chill: 0.55, stun: 0.6 }
+        10 => Stat { form: HOME, range: 280.0, hurt: 66.0, every: 1, ramp: 0.12 }
+        11 => Stat { form: SHOT, range: 210.0, hurt: 60.0, every: 4, shots: 2, splash: 54.0, venom: 34.0 }
+        12 => Stat { form: CHAIN, range: 236.0, hurt: 160.0, every: 4, jumps: 7 }
+        13 => Stat { form: WEB, range: 158.0, hurt: 60.0, every: 4, chill: 0.74, rip: 1.6 }
+        14 => Stat { form: GRAB, range: 270.0, hurt: 200.0, every: 4, shots: 3, loot: 1.0 }
+        15 => Stat { form: GRAB, range: 150.0, hurt: 300.0, every: 4, shots: 2, boom: 0.45 }
+        16 => Stat { form: GRAB, range: 180.0, hurt: 240.0, every: 4, shots: 3, cull: 0.30 }
+        17 => Stat { form: HOME, range: 330.0, hurt: 70.0, every: 4, shots: 4, mark: 1.0, chill: 0.40 }
+        18 => Stat { form: BURST, range: 160.0, hurt: 250.0, every: 8, stun: 1.0 }
+        19 => Stat { form: LANCE, range: 440.0, hurt: 330.0, every: 8, stun: 1.4 }
+        20 => Stat { form: HOME, range: 390.0, hurt: 150.0, every: 4, splash: 76.0 }
+        21 => Stat { form: SNIPE, range: 2000.0, hurt: 1250.0, every: 8, pierce: 1.0 }
+        _ => Stat { form: BURST, range: 200.0, hurt: 620.0, every: 16 }
+    }
+}
+
+pub const FUSE_COST: f32 = 200.0
+/// How close two cells must stand to fuse.
+pub const FUSE_REACH: f32 = 86.0
+
+const NAMES: [str; 23] = [
+    "NEUTROPHIL", "MACROPHAGE", "PLATELET", "B CELL", "MAST CELL", "KILLER T", "HELPER T", "MARROW",
+    "DEVOURER", "NET CASTER", "TRACER", "ACID THROWER", "STORM CELL", "TAR PIT", "HARVESTER", "DETONATOR", "EXECUTIONER",
+    "PAINTER", "THUMPER", "NAIL GUN", "MORTAR", "SNIPER", "SUPERNOVA",
+]
+const SAYS: [str; 23] = [
+    "FAST, STEADY SHOTS", "GRABS INVADERS AND SWALLOWS THEM WHOLE", "CLOTS THE STREAM AND SLOWS EVERYTHING IN IT",
+    "HOMING ANTIBODIES. TAGGED INVADERS TAKE 30% MORE", "BURSTS, HITTING EVERYTHING AROUND IT", "A LANCE THROUGH EVERYTHING IN LINE",
+    "NEVER FIGHTS. MAKES CELLS AROUND IT FASTER", "NEVER FIGHTS. MAKES ENERGY AFTER EVERY WAVE",
+    "EVERY KILL MAKES IT 1% STRONGER, FOR GOOD", "NETS THAT STOP WHOLE GROUPS", "EVERY HIT ON ONE TARGET HURTS MORE",
+    "SPLASHES ACID THAT KEEPS EATING", "LIGHTNING THAT JUMPS SEVEN TIMES", "DEEP TAR THAT TEARS OFF ARMOUR",
+    "DOUBLE ENERGY FOR ALL IT KILLS", "WHAT IT KILLS EXPLODES", "FINISHES ANYTHING BELOW 30% HEALTH",
+    "PAINTED INVADERS TAKE DOUBLE DAMAGE", "SHOCKWAVES THAT STOP EVERYTHING", "NAILS A WHOLE LINE TO THE SPOT",
+    "HOMING BOMBS FROM FAR AWAY", "HITS THE STRONGEST INVADER ANYWHERE", "ONE GIANT BLAST EVERY BAR",
+]
+pub fn cell_name(k: u64) -> str { NAMES[k] }
+pub fn cell_says(k: u64) -> str { SAYS[k] }
+
+const PATHS: [str; 16] = [
+    "BARRAGE", "SHARPSHOOTER", "MANY ARMS", "BIG GULP", "FREEZER", "ACID CLOT", "SWARM", "TAGGER",
+    "THROWBACK", "ALLERGY", "RAPID LANCE", "HEAVY LANCE", "DRUMMER", "COACH", "RICH MARROW", "VAULT",
+]
+const GAINS: [str; 16] = [
+    "THREE SHOTS AT A TIME", "FAR, HARD, IGNORES ARMOUR", "FOUR ARMS", "ONE ENORMOUS BITE",
+    "STOPS THE STREAM EVERY BAR", "EATS ARMOUR AND HEALTH", "THREE ANTIBODIES", "TAGGED TAKE 75% MORE",
+    "THROWS INVADERS BACK", "LEAVES POISON BEHIND", "FOUR TIMES AS FAST", "HUGE, IGNORES ARMOUR",
+    "NEIGHBOURS 50% FASTER", "NEIGHBOURS HIT 30% HARDER", "DOUBLE THE ENERGY", "4% MORE INTEREST",
+]
+pub fn path_name(k: u64, path: u64) -> str { PATHS[k * 2 + path - 1] }
+pub fn path_says(k: u64, path: u64) -> str { GAINS[k * 2 + path - 1] }
+const SECOND: [str; 8] = ["TWICE AS FAST", "TWO ARMS, BIGGER BITES", "THICKER CLOT", "TWICE AS FAST", "HARDER BURSTS", "TWICE AS FAST", "NEIGHBOURS 28% FASTER", "TWICE THE ENERGY"]
+pub fn second_says(k: u64) -> str { SECOND[k] }
+
+pub const RULES: [str; 5] = ["FIRST", "LAST", "STRONGEST", "CLOSEST", "WEAK TO IT"]
+pub fn picks_target(s: Stat) -> bool { s.form != WEB && s.form != BURST && s.form != IDLE }
+
+// ---- immune memory: a choice of three after every fourth wave ------------------------------------
+
+pub const CARDS: u64 = 12
+const CARD_NAMES: [str; 12] = [
+    "KNOWS BACTERIA", "KNOWS VIRUSES", "KNOWS PARASITES", "SAVINGS", "LONG REACH", "LEAN BODY",
+    "HUNGRY EATERS", "SHARP HUNTERS", "ANGRY INFLAMERS", "EASY FUSION", "TRANSFUSION", "SUGAR RUSH",
+]
+const CARD_SAYS: [str; 12] = [
+    "ALL CELLS HIT BACTERIA 25% HARDER", "ALL CELLS HIT VIRUSES 25% HARDER", "ALL CELLS HIT PARASITES 25% HARDER",
+    "3% MORE INTEREST ON UNSPENT ENERGY", "ALL CELLS REACH 12% FURTHER", "CELLS AND UPGRADES COST 12% LESS",
+    "NEUTROPHILS AND MACROPHAGES HIT 25% HARDER", "B CELLS AND KILLER T HIT 25% HARDER", "PLATELETS AND MAST CELLS HIT 25% HARDER",
+    "FUSING COSTS HALF", "FIVE EXTRA LIVES", "ENERGY RIGHT NOW",
+]
+pub fn card_name(c: u64) -> str { CARD_NAMES[c] }
+pub fn card_says(c: u64) -> str { CARD_SAYS[c] }
+/// Waves that end with a choice.
+pub fn teaches(n: u64) -> bool { n % 4 == 3 && n != 19 }
+
+// ---- waves -------------------------------------------------------------------------------------
+
+/// `count` invaders, one every `gap` beats, starting `at` beats in, at entry `door` (9 = all in turn).
+@derive(Copy) pub struct Group { kind: u64 = 0, count: u64 = 0, gap: f32 = 1.0, at: f32 = 0.0, door: u64 = 9, slime: bool = false, medic: bool = false, dormant: bool = false }
+pub const WAVES: u64 = 20
+
+/// Letter, count, gap in quarter beats; then `@` start beat, `/` entry, and traits:
+/// `+` slime coat, `*` heals others when it dies, `!` gets up again once.
+const PLAN: [str; 60] = [
+    "C8:4", "C14:2", "R10:3", "V8:4 C12:2@6", "S3:12 R10:2@4", "C14:2+", "V14:2 S4:6@6", "F3:12 C20:1@6", "R26:1 S5:6@6", "L3:12 C18:2+@4",
+    "V18:2 F4:8@6", "W16:2 R14:2@10", "C36:1* S8:4@8", "R24:2+ F5:6@6", "L5:8 V20:2@6", "S14:3! C30:1@8", "W24:2 F6:6@10", "R40:1* L5:8@6", "C40:1+ S14:3!@6 F6:4@14", "P1:4 R30:2@10 L5:8@16",
+
+    "C12:3", "V10:3", "R16:2", "V16:2 C14:2@6", "F4:8 V12:2@8", "S8:4 R14:2+@8", "V22:2*", "L4:8 C24:1@6", "W12:2/0 W12:2/1@8", "P1:4 V14:3@10",
+    "R36:1 S8:4@6", "F8:4 V20:2+@6", "L7:6 R20:2@8", "C44:1! S10:4@10", "V36:1* F6:6@10", "W18:2/0 W18:2/1@6 L5:8@14", "S22:2+ C30:1@10", "L9:4* V24:2@8", "F12:3! R44:1@8 S12:3@16", "T1:4 V30:2@8 L6:8@14 S14:4@22",
+
+    "R14:3", "C28:1", "V18:2 S4:8@6", "F6:6 C20:1@6", "R32:1+", "L6:6 V18:2@6", "W12:2/0 W12:2/1@4 W12:2/2@8", "S16:3 F6:6@8", "V34:1* R20:2@8", "P1:4/1 L5:8@6 C30:1@12",
+    "F10:4! S12:3@8", "R50:1 L7:6@8", "V40:1+ F8:6@10", "W18:2/0 W18:2/1@4 W18:2/2@8", "L12:4 C50:1*@8", "S28:2! V30:2@10", "P2:32 F10:4@8", "L12:3+ R50:1@8", "F14:3* W20:2/0@8 W20:2/2@14 S20:2!@20", "T1:4/0 P1:4/1@10 L10:6@12 V40:1@22 R40:1@30",
+]
+
+pub fn wave(map: u64, n: u64) -> Vec<Group> {
+    // Endless waves borrow from every map and pile on traits.
+    if n > WAVES {
+        let q = read(PLAN[(n * 7 + map * 20 + n / 3) % 3 * 20 + 9 + n % 11])
+        for i in 0..q.len() { if n % 3 == 0 { q[i].slime = true }; if n % 4 == 1 { q[i].dormant = true }; if n % 5 == 2 { q[i].medic = true }; q[i].count += q[i].count * (n - WAVES) / 24; q[i].door = 9 }
+        return q
+    }
+    read(PLAN[map * 20 + n - 1])
+}
+
+fn read(code: [u8]) -> Vec<Group> {
+    let out: Vec<Group> = []
+    let q = Group {}
+    // Which number the digits belong to: 0 count, 1 gap, 2 start, 3 entry.
+    let slot: u64 = 0
+    let v: u64 = 0
+    for i in 0..=code.len() {
+        let b: u8 = if i < code.len() { code[i] } else { 32u8 }
+        if b >= 48u8 && b <= 57u8 { v = v * 10 + (b - 48u8).to_u64(); continue }
+        if slot == 0 { q.count = v } else if slot == 1 { q.gap = v.to_f32() * 0.25 } else if slot == 2 { q.at = v.to_f32() } else if slot == 3 { q.door = v }
+        slot = 9
+        v = 0
+        match b {
+            58u8 => { slot = 1 }
+            64u8 => { slot = 2 }
+            47u8 => { slot = 3 }
+            43u8 => { q.slime = true }
+            42u8 => { q.medic = true }
+            33u8 => { q.dormant = true }
+            32u8 => { if q.count > 0 { out.push(q) }; q = Group {} }
+            _ => { slot = 0; q.kind = match b { 67u8 => COCCUS, 82u8 => ROD, 86u8 => VIRUS, 83u8 => SPIRAL, 70u8 => SPORE, 87u8 => WORM, 76u8 => FAT, 80u8 => PHAGE, _ => TUMOUR } }
+        }
+    }
+    out
+}
+
+/// Invaders toughen as an infection wears on, and without end after the last wave.
+pub fn toughness(map: u64, n: u64) -> f32 {
+    let u = (std.num.min(n, WAVES) - 1).to_f32()
+    let base = match map { 0 => 1.0 + u * 0.16 + u * u * 0.032, 1 => 1.2 + u * 0.24 + u * u * 0.056, _ => 1.1 + u * 0.25 + u * u * 0.062 }
+    if n > WAVES { base * std.f32.exp2((n - WAVES).to_f32() * 0.17) } else { base }
+}
+/// Bosses are already big; they grow more slowly.
+pub fn boss_scale(map: u64, n: u64) -> f32 { toughness(map, n) * 0.40 }
+pub fn armour_at(n: u64) -> f32 { 1.0 + (n - 1).to_f32() * 0.22 }
+/// Energy for surviving wave `n`.
+pub fn reward(n: u64) -> f32 { 40.0 + std.num.min(n, 30).to_f32() * 9.0 }

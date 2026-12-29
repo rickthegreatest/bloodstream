@@ -1,0 +1,187 @@
+/// The red blood cells: over a thousand of them riding the stream, jostling, and thrown aside
+/// by anything that swims or explodes.
+namespace bloodstream.flow
+
+/// Repeatable randomness.
+@derive(Copy) pub struct Dice { s: u32 }
+pub fn Dice.new(seed: u32) -> Dice { Dice { s: seed | 1u32 } }
+pub fn Dice.roll(mut d: Dice) -> f32 {
+    d.s = d.s ^ (d.s << 13)
+    d.s = d.s ^ (d.s >> 17)
+    d.s = d.s ^ (d.s << 5)
+    (d.s >> 8).to_f32() / 16777216.0
+}
+pub fn Dice.span(mut d: Dice, a: f32, b: f32) -> f32 { a + (b - a) * d.roll() }
+
+/// How hard the pulse pushes at a phase of the beat; it averages exactly 1.
+pub fn surge(phase: f32) -> f32 {
+    let f = 1.0 - (phase - phase.floor())
+    0.5 + 2.0 * f * f * f
+}
+
+@derive(Copy) pub struct Red {
+    e: u64, s: f32, o: f32,
+    x: f32 = 0.0, y: f32 = 0.0,
+    dx: f32 = 0.0, dy: f32 = 0.0, vx: f32 = 0.0, vy: f32 = 0.0,
+    turn: f32, spin: f32, flip: f32, flipv: f32,
+    size: f32, deep: f32, tone: f32, pace: f32,
+}
+
+const GX: u64 = 92
+const GY: u64 = 56
+const GRID: f32 = 16.0
+
+pub struct Flow { reds: Vec<Red>, dice: Dice, heads: Vec<u32>, next: Vec<u32> }
+
+pub fn Flow.new(m: bloodstream.map.Map, count: u64, seed: u32) -> Flow {
+    let f = Flow { reds: [], dice: Dice.new(seed), heads: Vec.filled<u32>(GX * GY, 0u32), next: Vec.filled<u32>(count + 1, 0u32) }
+    let total: f32 = 0.0
+    for e in m.edges { total += e.len }
+    for i in 0..count {
+        let want = total * (i.to_f32() + f.dice.roll()) / count.to_f32()
+        let e: u64 = 0
+        while e + 1 < m.edges.len() && want > m.edges[e].len { want -= m.edges[e].len; e += 1 }
+        let deep = (i % 3).to_f32() * 0.5
+        f.reds.push(Red {
+            e, s: want.min(m.edges[e].len), o: f.dice.span(-1.0, 1.0),
+            turn: f.dice.span(0.0, 6.28), spin: f.dice.span(-1.1, 1.1), flip: f.dice.span(0.0, 6.28), flipv: f.dice.span(0.5, 2.2),
+            size: f.dice.span(6.6, 8.6) - (1.0 - deep) * 0.8, deep, tone: f.dice.span(0.78, 1.12), pace: f.dice.span(0.85, 1.15),
+        })
+    }
+    for r in mut f.reds { place(m, mut r) }
+    f
+}
+
+fn place(m: bloodstream.map.Map, mut r: Red) {
+    let n = m.at(r.e, r.s)
+    let room = n.r - r.size - 1.5
+    // Sideways the wall stops it; along the stream it may be thrown freely.
+    let side = r.o * room + r.dx * n.nx + r.dy * n.ny
+    let along = r.dx * n.ny - r.dy * n.nx
+    let o = side.clamp(-room, room)
+    r.x = n.x + n.nx * o + n.ny * along
+    r.y = n.y + n.ny * o - n.nx * along
+}
+
+/// Picks where blood goes at a fork; `share` falls where the stream is clotted.
+pub fn onward(m: bloodstream.map.Map, share: [f32], e: u64, pick: f32) -> i32 {
+    let g = m.edges[e]
+    if g.b < 0 { return g.a }
+    let a = share[g.a.to_u64()]
+    let b = share[g.b.to_u64()]
+    if pick * (a + b) < a { g.a } else { g.b }
+}
+
+/// Moves every cell. `drag` slows the stream per vessel, `beat` is the heartbeat clock.
+pub fn Flow.step(mut f: Flow, m: bloodstream.map.Map, share: [f32], drag: [f32], beat: f32, dt: f32) {
+    let damp = (1.0 - dt * 5.0).max(0.0)
+    for i in 0..f.reds.len() {
+        let r = f.reds[i]
+        let n = m.at(r.e, r.s)
+        let middle = 1.0 - r.o * r.o * 0.55
+        r.s += 128.0 * r.pace * middle * drag[r.e] * surge(beat - n.arc) * dt
+        if r.s >= m.edges[r.e].len {
+            let to = onward(m, share, r.e, f.dice.roll())
+            if to >= 0 { r.s -= m.edges[r.e].len; r.e = to.to_u64() }
+            else {
+                let pick = (f.dice.roll() * m.entries.len().to_f32()).to_u64()
+                r.e = m.entries[std.num.min(pick, m.entries.len() - 1)]
+                r.s = f.dice.span(0.0, 24.0)
+                r.o = f.dice.span(-1.0, 1.0)
+                r.dx = 0.0
+                r.dy = 0.0
+            }
+        }
+        r.o = (r.o + f.dice.span(-0.25, 0.25) * dt).clamp(-1.0, 1.0)
+        r.vx = (r.vx - r.dx * 30.0 * dt) * damp
+        r.vy = (r.vy - r.dy * 30.0 * dt) * damp
+        r.dx += r.vx * dt
+        r.dy += r.vy * dt
+        let kick = (r.vx.abs() + r.vy.abs()) * 0.02
+        r.turn += r.spin * (1.0 + kick) * dt
+        r.flip += r.flipv * (1.0 + kick) * dt
+        place(m, mut r)
+        f.reds[i] = r
+    }
+    f.jostle()
+}
+
+/// Cells at the same depth push each other apart.
+fn Flow.jostle(mut f: Flow) {
+    for h in mut f.heads { h = 0u32 }
+    let n = f.reds.len()
+    for i in 0..n {
+        let r = f.reds[i]
+        let g = slot(r.x, r.y)
+        f.next[i] = f.heads[g]
+        f.heads[g] = (i + 1).to_u32()
+    }
+    for i in 0..n {
+        let r = f.reds[i]
+        if r.x < -40.0 || r.x > 1320.0 { continue }
+        let cx = ((r.x + 64.0) / GRID).clamp(1.0, (GX - 2).to_f32()).to_u64()
+        let cy = ((r.y + 64.0) / GRID).clamp(1.0, (GY - 2).to_f32()).to_u64()
+        for gy in cy - 1..=cy + 1 {
+            for gx in cx - 1..=cx + 1 {
+                let k = f.heads[gy * GX + gx].to_u64()
+                while k > i + 1 {
+                    let q = f.reds[k - 1]
+                    if q.deep == r.deep {
+                        let dx = r.x - q.x
+                        let dy = r.y - q.y
+                        let want = (r.size + q.size) * 0.80
+                        let d2 = dx * dx + dy * dy
+                        if d2 < want * want && d2 > 0.01 {
+                            let d = d2.sqrt()
+                            let p = (want - d) / d * 2.2
+                            f.reds[i].vx += dx * p
+                            f.reds[i].vy += dy * p
+                            f.reds[k - 1].vx -= dx * p
+                            f.reds[k - 1].vy -= dy * p
+                        }
+                    }
+                    k = f.next[k - 1].to_u64()
+                }
+            }
+        }
+    }
+}
+fn slot(x: f32, y: f32) -> u64 {
+    ((y + 64.0) / GRID).clamp(0.0, (GY - 1).to_f32()).to_u64() * GX + ((x + 64.0) / GRID).clamp(0.0, (GX - 1).to_f32()).to_u64()
+}
+
+/// Pushes cells away from a point: swimmers part them gently, blasts throw them.
+pub fn Flow.shove(mut f: Flow, x: f32, y: f32, r: f32, power: f32) {
+    for q in mut f.reds {
+        let dx = q.x - x
+        let dy = q.y - y
+        let d2 = dx * dx + dy * dy
+        if d2 < r * r {
+            let d = d2.sqrt().max(1.0)
+            let k = (1.0 - d / r) * power / d
+            q.vx += dx * k
+            q.vy += dy * k
+        }
+    }
+}
+
+/// The red cell nearest to a point, within `r`.
+pub fn Flow.nearest(f: Flow, x: f32, y: f32, r: f32) -> Option<u64> {
+    let best = r * r
+    let out: Option<u64> = .None
+    for i in 0..f.reds.len() {
+        let q = f.reds[i]
+        let d = (q.x - x) * (q.x - x) + (q.y - y) * (q.y - y)
+        if d < best { best = d; out = .Some(i) }
+    }
+    out
+}
+
+/// Takes a cell out of the stream; fresh blood replaces it at an entry.
+pub fn Flow.lose(mut f: Flow, m: bloodstream.map.Map, i: u64) {
+    let e = m.entries[i % m.entries.len()]
+    f.reds[i].e = e
+    f.reds[i].s = 0.0
+    f.reds[i].dx = 0.0
+    f.reds[i].dy = 0.0
+}

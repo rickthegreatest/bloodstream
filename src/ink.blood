@@ -1,0 +1,684 @@
+/// The paintbrush. Scenes write soft shapes into a list; every frame the list is drawn in
+/// parallel strips, eight pixels at a time, into a high-range picture that then gets glow,
+/// shockwaves, tone and grain. Coordinates are 1280 x 720 whatever the real resolution is.
+namespace bloodstream.ink
+
+pub const WIDE: f32 = 1280.0
+pub const TALL: f32 = 720.0
+pub const PLANES: u64 = 7
+
+const CAP: u32 = 0
+const GLOW: u32 = 1
+const CELL: u32 = 2
+const BLOB: u32 = 3
+const BOX: u32 = 4
+const RING: u32 = 5
+const GON: u32 = 6
+const GLASS: u32 = 7
+const WASH: u32 = 8
+
+@derive(Copy) pub struct Rgb { r: f32, g: f32, b: f32 }
+pub fn rgb(r: f32, g: f32, b: f32) -> Rgb { Rgb { r, g, b } }
+pub fn Rgb.dim(c: Rgb, k: f32) -> Rgb { Rgb { r: c.r * k, g: c.g * k, b: c.b * k } }
+pub fn Rgb.mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
+    Rgb { r: a.r + (b.r - a.r) * t, g: a.g + (b.g - a.g) * t, b: a.b + (b.b - a.b) * t }
+}
+
+/// One tapered capsule inside a blob.
+@derive(Copy) pub struct Part { x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32 }
+pub fn dot(x: f32, y: f32, r: f32) -> Part { Part { x0: x, y0: y, r0: r, x1: x, y1: y, r1: r } }
+pub fn limb(x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32) -> Part { Part { x0, y0, r0, x1, y1, r1 } }
+
+/// How a blob is lit: body colour, edge colour, edge width, outer glow and its reach.
+@derive(Copy) pub struct Flesh { body: Rgb, rim: Rgb, alpha: f32 = 1.0, edge: f32 = 4.0, halo: f32 = 0.0, reach: f32 = 12.0, melt: f32 = 8.0 }
+
+@derive(Copy) pub struct Ripple { x: f32, y: f32, r: f32, width: f32, push: f32 }
+
+@derive(Copy) struct Cmd {
+    kind: u32, add: bool = false,
+    x0: f32 = 0.0, y0: f32 = 0.0, r0: f32 = 0.0, x1: f32 = 0.0, y1: f32 = 0.0, r1: f32 = 0.0,
+    soft: f32 = 1.0, p: f32 = 0.0, q: f32 = 0.0, s: f32 = 0.0,
+    c: Rgb, d: Rgb = Rgb { r: 0.0, g: 0.0, b: 0.0 }, a: f32 = 1.0,
+    left: u64 = 0, right: u64 = 0, top: u64 = 0, bottom: u64 = 0,
+    first: u64 = 0, count: u64 = 0,
+}
+
+/// Whole-picture mood for one frame.
+@derive(Copy) pub struct Mood {
+    beat: f32 = 0.0,
+    surge: f32 = 1.0,
+    glow: Rgb = Rgb { r: 0.55, g: 0.06, b: 0.05 },
+    gloss: Rgb = Rgb { r: 1.0, g: 0.62, b: 0.55 },
+    bloom: f32 = 1.0,
+    exposure: f32 = 1.0,
+    tint: Rgb = Rgb { r: 1.0, g: 1.0, b: 1.0 },
+    vignette: f32 = 0.55,
+    grey: f32 = 0.0,
+    seed: u32 = 0,
+}
+
+pub struct Canvas {
+    w: u64, h: u64, scale: f32,
+    strip: u64,
+    cmds: Vec<Cmd>,
+    parts: Vec<Part>,
+    ripples: Vec<Ripple>,
+    px: Vec<f32>,
+    out: Vec<u32>,
+    base: Vec<f32>,
+    qw: u64, qh: u64,
+    quarter: Vec<f32>, tall: Vec<f32>, haze: Vec<f32>,
+    ew: u64, eh: u64,
+    eighth: Vec<f32>, etall: Vec<f32>, far: Vec<f32>,
+    dx: f32, dy: f32, ox: i64, oy: i64,
+    mood: Mood,
+}
+
+/// `w` must divide by 32 and `h` by 72 so strips and glow buffers line up.
+pub fn Canvas.new(w: u64, h: u64) -> Canvas requires w % 32 == 0 && h % 72 == 0 {
+    let qw = w / 4
+    let qh = h / 4
+    let ew = w / 8
+    let eh = h / 8
+    Canvas {
+        w, h, scale: w.to_f32() / WIDE, strip: 24,
+        cmds: Vec.with_capacity(9000), parts: Vec.with_capacity(4000), ripples: [],
+        px: Vec.filled<f32>(w * h * 3, 0.0), out: Vec.filled<u32>(w * h, 0xFF00_0000u32), base: Vec.filled<f32>(w * h * PLANES, 0.0),
+        qw, qh, quarter: Vec.filled<f32>(qw * qh * 3, 0.0), tall: Vec.filled<f32>(qw * qh * 3, 0.0), haze: Vec.filled<f32>(qw * qh * 3, 0.0),
+        ew, eh, eighth: Vec.filled<f32>(ew * eh * 3, 0.0), etall: Vec.filled<f32>(ew * eh * 3, 0.0), far: Vec.filled<f32>(ew * eh * 3, 0.0),
+        dx: 0.0, dy: 0.0, ox: 0, oy: 0, mood: Mood {},
+    }
+}
+
+pub fn Canvas.begin(mut c: Canvas, mood: Mood, dx: f32, dy: f32) {
+    c.cmds.clear()
+    c.parts.clear()
+    c.ripples.clear()
+    c.mood = mood
+    // Shakes move by whole pixels so the still picture and the shapes stay locked together.
+    c.ox = (dx * c.scale).round().clamp(-40.0, 40.0).to_i64()
+    c.oy = (dy * c.scale).round().clamp(-40.0, 40.0).to_i64()
+    c.dx = c.ox.to_f32() / c.scale
+    c.dy = c.oy.to_f32() / c.scale
+}
+/// From here on shapes ignore the shake: for text and buttons.
+pub fn Canvas.steady(mut c: Canvas) { c.dx = 0.0; c.dy = 0.0 }
+
+fn Canvas.push(mut c: Canvas, cmd: Cmd, x0: f32, y0: f32, x1: f32, y1: f32) {
+    let w = c.w.to_f32()
+    let h = c.h.to_f32()
+    if !(x1 > 0.0) || !(y1 > 0.0) || !(x0 < w) || !(y0 < h) { return }
+    let k = cmd
+    k.left = x0.clamp(0.0, w - 1.0).to_u64() / 8 * 8
+    k.right = std.num.min((x1.clamp(0.0, w).to_u64() / 8 + 1) * 8, c.w)
+    k.top = y0.clamp(0.0, h - 1.0).to_u64()
+    k.bottom = std.num.min(y1.clamp(0.0, h).to_u64() + 1, c.h)
+    c.cmds.push(k)
+}
+
+/// A solid tapered stroke with a soft edge `soft` units wide.
+pub fn Canvas.stroke(mut c: Canvas, x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32, ink: Rgb, a: f32, soft: f32) {
+    let s = c.scale
+    let k = Cmd { kind: CAP, x0: (x0 + c.dx) * s, y0: (y0 + c.dy) * s, r0: r0 * s, x1: (x1 + c.dx) * s, y1: (y1 + c.dy) * s, r1: r1 * s, soft: (soft * s).max(1.0), c: ink, a }
+    let m = r0.max(r1) * s + k.soft
+    c.push(k, k.x0.min(k.x1) - m, k.y0.min(k.y1) - m, k.x0.max(k.x1) + m, k.y0.max(k.y1) + m)
+}
+pub fn Canvas.disc(mut c: Canvas, x: f32, y: f32, r: f32, ink: Rgb, a: f32) { c.stroke(x, y, r, x, y, r, ink, a, 0.8) }
+pub fn Canvas.line(mut c: Canvas, x0: f32, y0: f32, x1: f32, y1: f32, r: f32, ink: Rgb, a: f32) { c.stroke(x0, y0, r, x1, y1, r, ink, a, 0.8) }
+
+/// Light: adds a smooth falloff around a stroke, brightest on its spine.
+pub fn Canvas.beam(mut c: Canvas, x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32, ink: Rgb, a: f32) {
+    if a <= 0.002 { return }
+    let s = c.scale
+    let k = Cmd { kind: GLOW, x0: (x0 + c.dx) * s, y0: (y0 + c.dy) * s, r0: (r0 * s).max(0.5), x1: (x1 + c.dx) * s, y1: (y1 + c.dy) * s, r1: (r1 * s).max(0.5), c: ink, a }
+    let m = r0.max(r1) * s
+    c.push(k, k.x0.min(k.x1) - m, k.y0.min(k.y1) - m, k.x0.max(k.x1) + m, k.y0.max(k.y1) + m)
+}
+pub fn Canvas.light(mut c: Canvas, x: f32, y: f32, r: f32, ink: Rgb, a: f32) { c.beam(x, y, r, x, y, r, ink, a) }
+
+/// A red blood cell: a dimpled disc of size `r`, seen at tilt `flat` (1 is face on), turned by `turn`.
+pub fn Canvas.cell(mut c: Canvas, x: f32, y: f32, r: f32, flat: f32, turn: f32, ink: Rgb, a: f32) {
+    let s = c.scale
+    let big = r * s
+    let k = Cmd { kind: CELL, x0: (x + c.dx) * s, y0: (y + c.dy) * s, r0: big, r1: big * flat, p: turn.cos(), q: turn.sin(), c: ink, a }
+    c.push(k, k.x0 - big - 1.0, k.y0 - big - 1.0, k.x0 + big + 1.0, k.y0 + big + 1.0)
+}
+
+/// Parts melted together into one wet-looking body.
+pub fn Canvas.blob(mut c: Canvas, parts: [Part], f: Flesh) {
+    if parts.is_empty() { return }
+    let s = c.scale
+    let first = c.parts.len()
+    let x0: f32 = 1.0e9
+    let y0: f32 = 1.0e9
+    let x1: f32 = -1.0e9
+    let y1: f32 = -1.0e9
+    for p in parts {
+        let q = Part { x0: (p.x0 + c.dx) * s, y0: (p.y0 + c.dy) * s, r0: p.r0 * s, x1: (p.x1 + c.dx) * s, y1: (p.y1 + c.dy) * s, r1: p.r1 * s }
+        let m = q.r0.max(q.r1)
+        x0 = x0.min(q.x0.min(q.x1) - m)
+        y0 = y0.min(q.y0.min(q.y1) - m)
+        x1 = x1.max(q.x0.max(q.x1) + m)
+        y1 = y1.max(q.y0.max(q.y1) + m)
+        c.parts.push(q)
+    }
+    let reach = (if f.halo > 0.0 { f.reach } else { 1.0 }) * s + f.melt * s * 0.25 + 1.0
+    let k = Cmd { kind: BLOB, x0: (x0 + x1) * 0.5, y0: (y0 + y1) * 0.5, r0: ((y1 - y0) * 0.5).max(1.0), soft: (f.edge * s).max(0.75), p: f.halo, q: (f.reach * s).max(1.0), s: (f.melt * s).max(0.5), c: f.body, d: f.rim, a: f.alpha, first, count: parts.len() }
+    c.push(k, x0 - reach, y0 - reach, x1 + reach, y1 + reach)
+}
+
+/// A rounded panel, fading from `top` to `low`, with an optional bright border.
+pub fn Canvas.panel(mut c: Canvas, x: f32, y: f32, w: f32, h: f32, round: f32, top: Rgb, low: Rgb, a: f32, border: f32) {
+    let s = c.scale
+    let k = Cmd { kind: BOX, x0: (x + w * 0.5 + c.dx) * s, y0: (y + h * 0.5 + c.dy) * s, x1: w * 0.5 * s, y1: h * 0.5 * s, r0: round * s, c: top, d: low, a, p: border }
+    c.push(k, k.x0 - k.x1 - 2.0, k.y0 - k.y1 - 2.0, k.x0 + k.x1 + 2.0, k.y0 + k.y1 + 2.0)
+}
+
+/// A ring; `turn` from 0 to 1 draws only that share of it, clockwise from the top.
+pub fn Canvas.ring(mut c: Canvas, x: f32, y: f32, r: f32, thick: f32, ink: Rgb, a: f32, turn: f32, light: bool) {
+    if a <= 0.002 || turn <= 0.0 { return }
+    let s = c.scale
+    let k = Cmd { kind: RING, add: light, x0: (x + c.dx) * s, y0: (y + c.dy) * s, r0: r * s, r1: (thick * s).max(0.6), p: turn, c: ink, a }
+    let m = k.r0 + k.r1 * 2.0 + 1.0
+    c.push(k, k.x0 - m, k.y0 - m, k.x0 + m, k.y0 + m)
+}
+
+/// A regular shape with `sides` sides, filled from `core` in the middle to `edge` at its outline.
+pub fn Canvas.gon(mut c: Canvas, x: f32, y: f32, r: f32, sides: f32, turn: f32, core: Rgb, edge: Rgb, a: f32) {
+    let s = c.scale
+    let k = Cmd { kind: GON, x0: (x + c.dx) * s, y0: (y + c.dy) * s, r0: r * s, p: sides, q: turn, c: core, d: edge, a }
+    c.push(k, k.x0 - k.r0 - 2.0, k.y0 - k.r0 - 2.0, k.x0 + k.r0 + 2.0, k.y0 + k.r0 + 2.0)
+}
+
+/// Lays the vessel walls' shading and gloss over everything drawn so far.
+pub fn Canvas.glass(mut c: Canvas) {
+    c.push(Cmd { kind: GLASS, c: c.mood.gloss }, 0.0, 0.0, c.w.to_f32(), c.h.to_f32())
+}
+/// Covers the picture with a colour.
+pub fn Canvas.wash(mut c: Canvas, ink: Rgb, a: f32) {
+    if a <= 0.002 { return }
+    c.push(Cmd { kind: WASH, c: ink, a: a.min(1.0) }, 0.0, 0.0, c.w.to_f32(), c.h.to_f32())
+}
+pub fn Canvas.ripple(mut c: Canvas, x: f32, y: f32, r: f32, width: f32, push: f32) {
+    let s = c.scale
+    if c.ripples.len() < 10 { c.ripples.push(Ripple { x: (x + c.dx) * s, y: (y + c.dy) * s, r: r * s, width: width * s, push: push * s }) }
+}
+
+// ---- drawing one strip -------------------------------------------------------------------------
+
+const STEPS: [f32; 8] = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5]
+
+@inline fn sp(x: f32) -> simd<f32, 8> { std.simd.f32x8.splat(x) }
+
+/// Blends `ink` over a pixel run by `cov`.
+@inline fn over(mut out: [f32], at: u64, w: u64, r: simd<f32, 8>, g: simd<f32, 8>, b: simd<f32, 8>, cov: simd<f32, 8>) {
+    let a = std.simd.f32x8.load_slice(out, at)
+    (a + (r - a) * cov).store_slice(mut out, at)
+    let e = std.simd.f32x8.load_slice(out, at + w)
+    (e + (g - e) * cov).store_slice(mut out, at + w)
+    let f = std.simd.f32x8.load_slice(out, at + w * 2)
+    (f + (b - f) * cov).store_slice(mut out, at + w * 2)
+}
+@inline fn plus(mut out: [f32], at: u64, w: u64, c: Rgb, k: simd<f32, 8>) {
+    (std.simd.f32x8.load_slice(out, at) + sp(c.r) * k).store_slice(mut out, at)
+    (std.simd.f32x8.load_slice(out, at + w) + sp(c.g) * k).store_slice(mut out, at + w)
+    (std.simd.f32x8.load_slice(out, at + w * 2) + sp(c.b) * k).store_slice(mut out, at + w * 2)
+}
+@inline fn floor8(v: simd<f32, 8>) -> simd<f32, 8> {
+    // Only ever sees values above -64, so shifting before the cut makes truncation a floor.
+    (v + sp(64.0)).to_i32().to_f32() - sp(64.0)
+}
+
+fn shifted(v: u64, by: i64, top: u64) -> u64 { std.num.min(std.num.max(v.to_i64() - by, 0).to_u64(), top) }
+
+fn lay_base(base: [f32], mood: Mood, y: u64, w: u64, ox: i64, mut out: [f32], row: u64) {
+    let from = y * w * PLANES
+    let beat = sp(mood.beat)
+    let one = sp(1.0)
+    for i in 0..w / 8 {
+        let to = i * 8
+        let x = shifted(to, ox, w - 8)
+        let mask = std.simd.f32x8.load_slice(base, from + w * 3 + x)
+        let v = beat - std.simd.f32x8.load_slice(base, from + w * 4 + x)
+        // A crest that rises quickly and trails away, once per heartbeat.
+        let x01 = v - floor8(v)
+        let f2 = (one - x01) * (one - x01)
+        let rise = (x01 * sp(6.0)).min(one)
+        let wave = f2 * f2 * rise * rise * mask * sp(mood.surge)
+        let lum = one + wave * sp(0.55)
+        (std.simd.f32x8.load_slice(base, from + x) * lum + wave * sp(mood.glow.r)).store_slice(mut out, row + to)
+        (std.simd.f32x8.load_slice(base, from + w + x) * lum + wave * sp(mood.glow.g)).store_slice(mut out, row + w + to)
+        (std.simd.f32x8.load_slice(base, from + w * 2 + x) * lum + wave * sp(mood.glow.b)).store_slice(mut out, row + w * 2 + to)
+    }
+}
+
+fn lay_glass(base: [f32], k: Cmd, y: u64, w: u64, ox: i64, mut out: [f32], row: u64) {
+    let from = y * w * PLANES
+    for i in 0..w / 8 {
+        let to = i * 8
+        let x = shifted(to, ox, w - 8)
+        let shade = std.simd.f32x8.load_slice(base, from + w * 5 + x)
+        let gloss = std.simd.f32x8.load_slice(base, from + w * 6 + x)
+        (std.simd.f32x8.load_slice(out, row + to) * shade + gloss * sp(k.c.r)).store_slice(mut out, row + to)
+        (std.simd.f32x8.load_slice(out, row + w + to) * shade + gloss * sp(k.c.g)).store_slice(mut out, row + w + to)
+        (std.simd.f32x8.load_slice(out, row + w * 2 + to) * shade + gloss * sp(k.c.b)).store_slice(mut out, row + w * 2 + to)
+    }
+}
+
+fn row_stroke(k: Cmd, y: f32, w: u64, mut out: [f32], row: u64) {
+    let ex = k.x1 - k.x0
+    let ey = k.y1 - k.y0
+    let len = ex * ex + ey * ey
+    let inv: f32 = if len > 0.0001 { 1.0 / len } else { 0.0 }
+    let py = y - k.y0
+    let steps = std.simd.f32x8.from_array(STEPS)
+    let one = sp(1.0)
+    let grow = sp(k.r1 - k.r0)
+    let r0 = sp(k.r0)
+    let vex = sp(ex)
+    let vey = sp(ey)
+    let dyey = sp(py * ey)
+    let vpy = sp(py)
+    let a = sp(k.a)
+    let cr = sp(k.c.r)
+    let cg = sp(k.c.g)
+    let cb = sp(k.c.b)
+    let x = k.left
+    if k.kind == CAP {
+        let soft = sp(1.0 / k.soft)
+        while x < k.right {
+            let px = sp(x.to_f32() - k.x0) + steps
+            let t = ((px * vex + dyey) * sp(inv)).clamp(0.0, 1.0)
+            let qx = px - vex * t
+            let qy = vpy - vey * t
+            let d = (qx * qx + qy * qy).sqrt() - (r0 + grow * t)
+            let cov = (sp(0.5) - d * soft).clamp(0.0, 1.0) * a
+            over(mut out, row + x, w, cr, cg, cb, cov)
+            x += 8
+        }
+    } else {
+        while x < k.right {
+            let px = sp(x.to_f32() - k.x0) + steps
+            let t = ((px * vex + dyey) * sp(inv)).clamp(0.0, 1.0)
+            let qx = px - vex * t
+            let qy = vpy - vey * t
+            let r = r0 + grow * t
+            let f = (one - (qx * qx + qy * qy) / (r * r)).clamp(0.0, 1.0)
+            let g = f * f
+            plus(mut out, row + x, w, k.c, g * g.sqrt() * a)
+            x += 8
+        }
+    }
+}
+
+fn row_cell(k: Cmd, y: f32, w: u64, mut out: [f32], row: u64) {
+    let steps = std.simd.f32x8.from_array(STEPS)
+    let one = sp(1.0)
+    let dy = y - k.y0
+    let ia = sp(1.0 / k.r0)
+    let ib = sp(1.0 / k.r1.max(0.5))
+    let light = sp(-(k.y1 + dy * 0.8) / k.r0)
+    let crisp = sp(k.r1.max(0.5) * 0.7)
+    let x = k.left
+    while x < k.right {
+        let dx = sp(x.to_f32() - k.x0) + steps
+        let u = (dx * sp(k.p) + sp(dy * k.q)) * ia
+        let v = (sp(dy * k.p) - dx * sp(k.q)) * ib
+        let q2 = u * u + v * v
+        let q = q2.sqrt()
+        let cov = ((one - q) * crisp).clamp(0.0, 1.0) * sp(k.a)
+        // The dimple turns the surface over, so light flips sides across the ridge at 0.62.
+        let slope = (q - sp(0.34)) * sp(1.5)
+        let lit = (light - dx * ia * sp(0.6)) * slope
+        let ridge = (one - (q - sp(0.7)) * (q - sp(0.7)) * sp(9.0)).clamp(0.0, 1.0)
+        let shade = sp(0.34) + ridge * sp(0.52) + lit * sp(0.75)
+        let hot = (lit * ridge - sp(0.36)).clamp(0.0, 1.0) * sp(0.9)
+        let s = shade.clamp(0.08, 1.8)
+        over(mut out, row + x, w, sp(k.c.r) * s + hot, sp(k.c.g) * s + hot * sp(0.55), sp(k.c.b) * s + hot * sp(0.5), cov)
+        x += 8
+    }
+}
+
+fn row_blob(k: Cmd, parts: [Part], y: f32, w: u64, mut out: [f32], row: u64) {
+    let steps = std.simd.f32x8.from_array(STEPS)
+    let one = sp(1.0)
+    let zero = sp(0.0)
+    let melt = sp(k.s)
+    let imelt = sp(1.0 / k.s)
+    let quarter = sp(k.s * 0.25)
+    let up = ((k.y0 - y) / k.r0).clamp(-1.0, 1.0)
+    let sky = sp(1.0 + up * 0.38)
+    let x = k.left
+    while x < k.right {
+        let px = sp(x.to_f32()) + steps
+        let d = sp(1.0e6)
+        for i in k.first..k.first + k.count {
+            let p = parts[i]
+            let ex = p.x1 - p.x0
+            let ey = p.y1 - p.y0
+            let len = ex * ex + ey * ey
+            let ax = px - sp(p.x0)
+            let ay = y - p.y0
+            let e: simd<f32, 8> = if len > 0.0001 {
+                let t = ((ax * sp(ex) + sp(ay * ey)) * sp(1.0 / len)).clamp(0.0, 1.0)
+                let qx = ax - sp(ex) * t
+                let qy = sp(ay) - sp(ey) * t
+                (qx * qx + qy * qy).sqrt() - (sp(p.r0) + sp(p.r1 - p.r0) * t)
+            } else { (ax * ax + sp(ay * ay)).sqrt() - sp(p.r0) }
+            let h = ((melt - (d - e).abs()) * imelt).max(zero)
+            d = d.min(e) - h * h * quarter
+        }
+        let cov = (sp(0.5) - d).clamp(0.0, 1.0) * sp(k.a)
+        let depth = (zero - d).max(zero)
+        let e = (one - depth * sp(1.0 / k.soft)).clamp(0.0, 1.0)
+        let rim = e * e
+        let core = one - rim
+        let br = (sp(k.c.r) * core + sp(k.d.r) * rim) * sky
+        let bg = (sp(k.c.g) * core + sp(k.d.g) * rim) * sky
+        let bb = (sp(k.c.b) * core + sp(k.d.b) * rim) * sky
+        if k.p > 0.0 {
+            let f = (one - d.max(zero) * sp(1.0 / k.q)).clamp(0.0, 1.0)
+            plus(mut out, row + x, w, k.d, f * f * f * sp(k.p))
+        }
+        over(mut out, row + x, w, br, bg, bb, cov)
+        x += 8
+    }
+}
+
+fn row_box(k: Cmd, y: f32, w: u64, mut out: [f32], row: u64) {
+    let steps = std.simd.f32x8.from_array(STEPS)
+    let zero = sp(0.0)
+    let qy = (y - k.y0).abs() - (k.y1 - k.r0)
+    let t = ((y - k.y0) / (k.y1 * 2.0).max(1.0) + 0.5).clamp(0.0, 1.0)
+    let ink = k.c.mix(k.d, t)
+    let x = k.left
+    while x < k.right {
+        let qx = (sp(x.to_f32() - k.x0) + steps).abs() - sp(k.x1 - k.r0)
+        let ox = qx.max(zero)
+        let d = (ox * ox + sp(qy.max(0.0) * qy.max(0.0))).sqrt() + qx.max(sp(qy)).min(zero) - sp(k.r0)
+        let cov = (sp(0.5) - d).clamp(0.0, 1.0)
+        over(mut out, row + x, w, sp(ink.r), sp(ink.g), sp(ink.b), cov * sp(k.a))
+        if k.p > 0.0 {
+            let line = (sp(1.6) - (d + sp(1.0)).abs()).clamp(0.0, 1.0)
+            plus(mut out, row + x, w, Rgb { r: 1.0, g: 0.72, b: 0.66 }, line * sp(k.p * (1.0 - t * 0.6)))
+        }
+        x += 8
+    }
+}
+
+fn row_ring(k: Cmd, y: f32, w: u64, mut out: [f32], row: u64) {
+    let steps = std.simd.f32x8.from_array(STEPS)
+    let dy = y - k.y0
+    let part = k.p < 0.999
+    let x = k.left
+    while x < k.right {
+        let dx = sp(x.to_f32() - k.x0) + steps
+        let d = ((dx * dx + sp(dy * dy)).sqrt() - sp(k.r0)).abs()
+        let cov: simd<f32, 8> = if k.add {
+            let f = (sp(1.0) - d * sp(0.5 / k.r1)).clamp(0.0, 1.0)
+            f * f * sp(k.a)
+        } else { (sp(k.r1 * 0.5 + 0.5) - d).clamp(0.0, 1.0) * sp(k.a) }
+        if part {
+            let xs = dx.to_array()
+            let keep: [f32; 8] = [1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0]
+            for i in 0..8 {
+                let turn = std.f32.atan2(xs[i], -dy) / 6.2831853
+                if turn < 0.0 { turn += 1.0 }
+                keep[i] = ((k.p - turn) * k.r0 * 6.2831853 + 0.5).clamp(0.0, 1.0)
+            }
+            cov = cov * std.simd.f32x8.from_array(keep)
+        }
+        if k.add { plus(mut out, row + x, w, k.c, cov) } else { over(mut out, row + x, w, sp(k.c.r), sp(k.c.g), sp(k.c.b), cov) }
+        x += 8
+    }
+}
+
+fn row_gon(k: Cmd, y: f32, w: u64, mut out: [f32], row: u64) {
+    let steps = std.simd.f32x8.from_array(STEPS)
+    let dy = y - k.y0
+    let apothem = k.r0 * (3.1415927 / k.p).cos()
+    let x = k.left
+    while x < k.right {
+        let dx = sp(x.to_f32() - k.x0) + steps
+        let d = sp(-1.0e6)
+        for i in 0..k.p.to_u64() {
+            let a = k.q + i.to_f32() * 6.2831853 / k.p
+            d = d.max(dx * sp(a.cos()) + sp(dy * a.sin()))
+        }
+        let e = d - sp(apothem)
+        let cov = (sp(0.5) - e).clamp(0.0, 1.0) * sp(k.a)
+        let t = (d * sp(1.0 / apothem.max(1.0))).clamp(0.0, 1.0)
+        let t2 = t * t
+        over(mut out, row + x, w, sp(k.c.r) + sp(k.d.r - k.c.r) * t2, sp(k.c.g) + sp(k.d.g - k.c.g) * t2, sp(k.c.b) + sp(k.d.b - k.c.b) * t2, cov)
+        x += 8
+    }
+}
+
+fn row_wash(k: Cmd, w: u64, mut out: [f32], row: u64) {
+    for i in 0..w / 8 { over(mut out, row + i * 8, w, sp(k.c.r), sp(k.c.g), sp(k.c.b), sp(k.a)) }
+}
+
+fn strip(cmds: [Cmd], parts: [Part], base: [f32], mood: Mood, ix: u64, rows: u64, w: u64, h: u64, ox: i64, oy: i64, mut out: [f32]) {
+    let first = ix * rows
+    let n = out.len() / (w * 3)
+    for j in 0..n { lay_base(base, mood, shifted(first + j, oy, h - 1), w, ox, mut out, j * w * 3) }
+    for k in cmds {
+        if k.bottom <= first || k.top >= first + n { continue }
+        for y in std.num.max(k.top, first)..std.num.min(k.bottom, first + n) {
+            let row = (y - first) * w * 3
+            let fy = y.to_f32() + 0.5
+            match k.kind {
+                CAP => row_stroke(k, fy, w, mut out, row)
+                GLOW => row_stroke(k, fy, w, mut out, row)
+                CELL => row_cell(k, fy, w, mut out, row)
+                BLOB => row_blob(k, parts, fy, w, mut out, row)
+                BOX => row_box(k, fy, w, mut out, row)
+                RING => row_ring(k, fy, w, mut out, row)
+                GON => row_gon(k, fy, w, mut out, row)
+                GLASS => lay_glass(base, k, shifted(y, oy, h - 1), w, ox, mut out, row)
+                _ => row_wash(k, w, mut out, row)
+            }
+        }
+    }
+}
+
+// ---- glow --------------------------------------------------------------------------------------
+
+/// Shrinks a picture by `by` in both directions, keeping only what is brighter than `floor`.
+fn shrink(src: [f32], sw: u64, by: u64, floor: f32, ix: u64, dw: u64, mut out: [f32]) {
+    let rows = out.len() / (dw * 3)
+    let k = 1.0 / (by * by).to_f32()
+    for j in 0..rows {
+        let y = (ix * rows + j) * by
+        for ch in 0..3u64 {
+            let to = j * dw * 3 + ch * dw
+            for x in 0..dw {
+                let sum: f32 = 0.0
+                for v in 0..by {
+                    let at = (y + v) * sw * 3 + ch * sw + x * by
+                    for u in 0..by { sum += src[at + u] }
+                }
+                out[to + x] = (sum * k - floor).max(0.0)
+            }
+        }
+    }
+}
+
+const TAPS: [f32; 5] = [0.2042, 0.1802, 0.1238, 0.0663, 0.0276]
+
+fn blur_across(src: [f32], w: u64, ix: u64, reach: u64, mut out: [f32]) {
+    let lanes = out.len() / w
+    for j in 0..lanes {
+        let from = (ix * lanes + j) * w
+        for x in 0..w {
+            let sum = src[from + x] * TAPS[0]
+            for t in 1..5u64 {
+                let o = t * reach
+                let l: u64 = if x >= o { x - o } else { 0 }
+                let r = std.num.min(x + o, w - 1)
+                sum += (src[from + l] + src[from + r]) * TAPS[t]
+            }
+            out[j * w + x] = sum
+        }
+    }
+}
+
+fn blur_down(src: [f32], w: u64, h: u64, ix: u64, reach: u64, mut out: [f32]) {
+    let stride = w * 3
+    let rows = out.len() / stride
+    for j in 0..rows {
+        let y = ix * rows + j
+        for i in 0..stride / 8 {
+            let x = i * 8
+            let sum = std.simd.f32x8.load_slice(src, y * stride + x) * sp(TAPS[0])
+            for t in 1..5u64 {
+                let o = t * reach
+                let a: u64 = if y >= o { y - o } else { 0 }
+                let b = std.num.min(y + o, h - 1)
+                sum = sum + (std.simd.f32x8.load_slice(src, a * stride + x) + std.simd.f32x8.load_slice(src, b * stride + x)) * sp(TAPS[t])
+            }
+            sum.store_slice(mut out, j * stride + x)
+        }
+    }
+}
+
+// ---- finishing ---------------------------------------------------------------------------------
+
+/// Stretches one glow row by `by` (4 or 8) into `to`, smoothly.
+fn stretch(src: [f32], sw: u64, sh: u64, by: u64, y: u64, k: f32, mut to: [f32], w: u64) {
+    let fy = (y.to_f32() + 0.5) / by.to_f32() - 0.5
+    let y0 = fy.max(0.0).to_u64()
+    let y1 = std.num.min(y0 + 1, sh - 1)
+    let ty = (fy - y0.to_f32()).clamp(0.0, 1.0)
+    let inv = 1.0 / by.to_f32()
+    let half = by / 2
+    for ch in 0..3u64 {
+        let a = y0 * sw * 3 + ch * sw
+        let b = y1 * sw * 3 + ch * sw
+        let last = src[a] + (src[b] - src[a]) * ty
+        let at = ch * w
+        for x in 0..half { to[at + x] += last * k }
+        for i in 1..sw {
+            let next = src[a + i] + (src[b + i] - src[a + i]) * ty
+            let step = (next - last) * inv
+            let v = last + step * 0.5
+            let o = at + half + (i - 1) * by
+            for u in 0..by { to[o + u] += (v + step * u.to_f32()) * k }
+            last = next
+        }
+        for x in 0..half { to[at + w - 1 - x] += last * k }
+    }
+}
+
+@overflow(wrap)
+fn grain_seed(y: u64, seed: u32) -> u32 {
+    let n = y.to_u32() * 0x9E37_79B9u32 + seed * 0x85EB_CA6Bu32
+    n = (n ^ (n >> 15)) * 0x2C1B_3C6Du32
+    (n ^ (n >> 12)) | 1u32
+}
+
+fn finish(px: [f32], haze: [f32], far: [f32], c: Sizes, ripples: [Ripple], mood: Mood, ix: u64, rows: u64, mut out: [u32]) {
+    let w = c.w
+    let n = out.len() / w
+    let line = Vec.filled<f32>(w * 3, 0.0)
+    for j in 0..n {
+        let y = ix * rows + j
+        let from = y * w * 3
+        for i in 0..w * 3 / 8 { std.simd.f32x8.load_slice(px, from + i * 8).store_slice(mut line, i * 8) }
+        for r in ripples {
+            let dy = y.to_f32() - r.y
+            let out_r = r.r + r.width
+            if dy.abs() >= out_r { continue }
+            let span = (out_r * out_r - dy * dy).sqrt()
+            let x0 = (r.x - span).clamp(0.0, w.to_f32()).to_u64()
+            let x1 = (r.x + span).clamp(0.0, w.to_f32()).to_u64()
+            for x in x0..x1 {
+                let dx = x.to_f32() - r.x
+                let d = (dx * dx + dy * dy).sqrt().max(1.0)
+                let f = 1.0 - (d - r.r).abs() / r.width
+                if f <= 0.0 { continue }
+                let m = f * f * r.push / d
+                let sx = (x.to_f32() - dx * m).clamp(0.0, (w - 1).to_f32()).to_u64()
+                let sy = (y.to_f32() - dy * m).clamp(0.0, (c.h - 1).to_f32()).to_u64()
+                let at = sy * w * 3 + sx
+                let lift = 1.0 + f * 0.10
+                line[x] = px[at] * lift
+                line[w + x] = px[at + w] * lift
+                line[w * 2 + x] = px[at + w * 2] * lift
+            }
+        }
+        stretch(haze, c.qw, c.qh, 4, y, mood.bloom * 0.62, mut line, w)
+        stretch(far, c.ew, c.eh, 8, y, mood.bloom * 0.85, mut line, w)
+        let vy = (y.to_f32() + 0.5) / c.h.to_f32() * 2.0 - 1.0
+        let steps = std.simd.f32x8.from_array(STEPS)
+        let rnd = grain_seed(y, mood.seed)
+        let exposure = sp(mood.exposure)
+        for i in 0..w / 8 {
+            let x = i * 8
+            let vx = (sp(x.to_f32()) + steps) * sp(2.0 / w.to_f32()) - sp(1.0)
+            let edge = (sp(1.0) - (vx * vx * sp(0.75) + sp(vy * vy * 0.7)) * sp(mood.vignette)).clamp(0.0, 1.0) * exposure
+            let r = std.simd.f32x8.load_slice(line, x) * edge * sp(mood.tint.r)
+            let g = std.simd.f32x8.load_slice(line, w + x) * edge * sp(mood.tint.g)
+            let b = std.simd.f32x8.load_slice(line, w * 2 + x) * edge * sp(mood.tint.b)
+            if mood.grey > 0.0 {
+                let l = r * sp(0.35) + g * sp(0.5) + b * sp(0.15)
+                r = r + (l - r) * sp(mood.grey)
+                g = g + (l - g) * sp(mood.grey)
+                b = b + (l - b) * sp(mood.grey)
+            }
+            rnd = rnd ^ (rnd << 13)
+            rnd = rnd ^ (rnd >> 17)
+            rnd = rnd ^ (rnd << 5)
+            let noise = std.simd.f32x8.from_array([
+                (rnd & 15u32).to_f32(), ((rnd >> 4) & 15u32).to_f32(), ((rnd >> 8) & 15u32).to_f32(), ((rnd >> 12) & 15u32).to_f32(),
+                ((rnd >> 16) & 15u32).to_f32(), ((rnd >> 20) & 15u32).to_f32(), ((rnd >> 24) & 15u32).to_f32(), (rnd >> 28).to_f32(),
+            ]) * sp(0.0625)
+            let ri = (tone(r) + noise).to_u32()
+            let gi = (tone(g) + noise).to_u32()
+            let bi = (tone(b) + noise).to_u32()
+            let word = (ri << 16) | (gi << 8) | bi | std.simd.u32x8.splat(0xFF00_0000u32)
+            word.store_slice(mut out, j * w + x)
+        }
+    }
+}
+
+/// Filmic curve, then a square root for display, scaled to 0..254 so grain never overflows.
+@inline fn tone(x: simd<f32, 8>) -> simd<f32, 8> {
+    let y = (x * (x * sp(2.51) + sp(0.03))) / (x * (x * sp(2.43) + sp(0.59)) + sp(0.14))
+    y.clamp(0.0, 1.0).sqrt() * sp(254.0)
+}
+
+@derive(Copy) struct Sizes { w: u64, h: u64, qw: u64, qh: u64, ew: u64, eh: u64 }
+
+fn paint(mut px: [f32], cmds: [Cmd], parts: [Part], base: [f32], mood: Mood, rows: u64, w: u64, h: u64, ox: i64, oy: i64) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut px, w * 3 * rows) { ix, mut out => strip(cmds, parts, base, mood, ix, rows, w, h, ox, oy, mut out) }
+}
+fn halve(mut to: [f32], src: [f32], sw: u64, by: u64, floor: f32, dw: u64, rows: u64) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut to, dw * 3 * rows) { ix, mut out => shrink(src, sw, by, floor, ix, dw, mut out) }
+}
+fn soften(mut mid: [f32], mut to: [f32], src: [f32], w: u64, h: u64, reach: u64) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut mid, w * 9) { ix, mut out => blur_across(src, w, ix, reach, mut out) }
+    down(mut to, mid, w, h, reach)
+}
+fn down(mut to: [f32], src: [f32], w: u64, h: u64, reach: u64) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut to, w * 27) { ix, mut out => blur_down(src, w, h, ix, reach, mut out) }
+}
+fn develop(mut to: [u32], px: [f32], haze: [f32], far: [f32], z: Sizes, ripples: [Ripple], mood: Mood, rows: u64) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut to, z.w * rows) { ix, mut out => finish(px, haze, far, z, ripples, mood, ix, rows, mut out) }
+}
+
+/// Draws the whole list and leaves finished pixels in `out`.
+pub fn Canvas.render(mut c: Canvas) needs { std.tasks.Tasks } {
+    let z = Sizes { w: c.w, h: c.h, qw: c.qw, qh: c.qh, ew: c.ew, eh: c.eh }
+    let mood = c.mood
+    let rows = c.strip
+    paint(mut c.px, c.cmds, c.parts, c.base, mood, rows, z.w, z.h, c.ox, c.oy)
+    halve(mut c.quarter, c.px, z.w, 4, 0.42, z.qw, 9)
+    halve(mut c.eighth, c.quarter, z.qw, 2, 0.0, z.ew, 9)
+    soften(mut c.tall, mut c.haze, c.quarter, z.qw, z.qh, 1)
+    // Widening rounds turn a small kernel into one broad, even glow.
+    soften(mut c.etall, mut c.far, c.eighth, z.ew, z.eh, 1)
+    soften(mut c.etall, mut c.eighth, c.far, z.ew, z.eh, 2)
+    soften(mut c.etall, mut c.far, c.eighth, z.ew, z.eh, 3)
+    develop(mut c.out, c.px, c.haze, c.far, z, c.ripples, mood, rows)
+}

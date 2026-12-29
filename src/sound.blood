@@ -1,0 +1,304 @@
+/// The soundtrack nobody wrote down: the heart is the drum, and every immune cell that acts
+/// plays a note of the chord the body is in. All of it is computed here, sample by sample.
+namespace bloodstream.sound
+
+const RATE: f32 = 48000.0
+const KICK: u32 = 0
+const PLUCK: u32 = 1
+const GULP: u32 = 2
+const BELL: u32 = 3
+const THREAD: u32 = 4
+const BLAST: u32 = 5
+const LANCE: u32 = 6
+const POP: u32 = 7
+const BOOM: u32 = 8
+const GROWL: u32 = 9
+const SPARK: u32 = 10
+const HAT: u32 = 11
+const BASS: u32 = 12
+const RISE: u32 = 13
+const CLAP: u32 = 14
+
+@derive(Copy) struct Voice { kind: u32, wait: i64, t: f32 = 0.0, len: f32, hz: f32, amp: f32, l: f32, r: f32, a: f32 = 0.0, b: f32 = 0.0, lp: f32 = 0.0, seed: u32 = 1, wet: f32 = 0.2 }
+
+pub struct Sound {
+    voices: Vec<Voice>, made: u64, mark: f64,
+    pad: Vec<f32>, pad_to: Vec<f32>, pad_phase: Vec<f32>, pad_lp: Vec<f32>, pad_amp: f32, duck: f32,
+    combs: Vec<f32>, comb_at: Vec<u64>, comb_lp: Vec<f32>, passes: Vec<f32>, pass_at: Vec<u64>,
+    send: Vec<f32>, dry: Vec<f32>, dull: f32, dull_to: f32, dl: f32, dr: f32,
+    seed: u32, which: u64, chord: u64, volume: f32, volume_to: f32, fight: f32,
+}
+
+const COMBS: [u64; 8] = [1557, 1617, 1491, 1422, 1580, 1640, 1514, 1445]
+const PASSES: [u64; 4] = [225, 556, 248, 579]
+const COMB_MAX: u64 = 1700
+const PASS_MAX: u64 = 600
+
+pub fn Sound.new() -> Sound {
+    Sound {
+        voices: [], made: 0, mark: 0.0,
+        pad: Vec.filled<f32>(4, 110.0), pad_to: Vec.filled<f32>(4, 110.0), pad_phase: Vec.filled<f32>(12, 0.0), pad_lp: Vec.filled<f32>(4, 0.0), pad_amp: 0.0, duck: 0.0,
+        combs: Vec.filled<f32>(COMB_MAX * 8, 0.0), comb_at: Vec.filled<u64>(8, 0), comb_lp: Vec.filled<f32>(8, 0.0), passes: Vec.filled<f32>(PASS_MAX * 4, 0.0), pass_at: Vec.filled<u64>(4, 0),
+        send: Vec.filled<f32>(512, 0.0), dry: Vec.filled<f32>(1024, 0.0), dull: 1.0, dull_to: 1.0, dl: 0.0, dr: 0.0,
+        seed: 0x1234_5677u32, which: 0, chord: 0, volume: 0.0, volume_to: 1.0, fight: 0.0,
+    }
+}
+
+// Four chords per map, two bars each, as notes above the key.
+const SONGS: [i32; 48] = [
+    0, 3, 7, 10,  -4, 0, 3, 7,  3, 7, 10, 14,  -2, 2, 5, 9,
+    0, 3, 7, 14,  5, 8, 12, 15,  -4, 0, 7, 10,  -5, 2, 5, 11,
+    0, 3, 7, 12,  -4, 3, 8, 12,  5, 8, 12, 17,  -5, -1, 5, 7,
+]
+const KEYS: [f32; 3] = [50.0, 54.0, 48.0]
+
+fn hz(note: f32) -> f32 { 440.0 * std.f32.exp2((note - 69.0) / 12.0) }
+fn Sound.tone(s: Sound, i: u64) -> f32 { KEYS[s.which] + SONGS[s.which * 16 + s.chord * 4 + i % 4].to_f32() }
+/// The `i`th note going up the current chord, from octave `up`.
+fn Sound.climb(s: Sound, i: u64, up: f32) -> f32 { hz(s.tone(i) + 12.0 * (up + (i / 4 % 2).to_f32())) }
+
+fn Sound.add(mut s: Sound, kind: u32, wait: i64, len: f32, pitch: f32, amp: f32, x: f32, wet: f32) {
+    if s.voices.len() >= 72 { return }
+    let pan = (x / 1280.0).clamp(0.0, 1.0) * 0.7 + 0.15
+    s.seed = s.seed ^ (s.seed << 13)
+    s.seed = s.seed ^ (s.seed >> 17)
+    s.seed = s.seed ^ (s.seed << 5)
+    s.voices.push(Voice { kind, wait: std.num.max(wait, 0), len, hz: pitch, amp, l: (1.0 - pan).sqrt() * 1.2, r: pan.sqrt() * 1.2, seed: s.seed | 1u32, wet })
+}
+
+/// Turns what happened in the game into notes, each at its exact moment.
+pub fn Sound.hear(mut s: Sound, g: bloodstream.game.Game, pings: [bloodstream.game.Ping], dt: f32) {
+    s.which = g.which
+    s.mark += (dt * RATE).to_f64()
+    let edge = s.made.to_f64()
+    if s.mark < edge || s.mark > edge + 6000.0 { s.mark = edge + 120.0 }
+    s.mark += (edge + 200.0 - s.mark) * 0.04
+    let base = (s.mark - edge).to_i64()
+    let busy: f32 = if g.state == bloodstream.game.FIGHT { 1.0 } else { 0.0 }
+    s.fight += (busy - s.fight) * (dt * 1.5).min(1.0)
+    // A boss in the blood doubles the drums.
+    let rush = false
+    for f in g.foes { if bloodstream.cast.breed(f.kind).boss { rush = true } }
+    let beat_s = 60.0 / g.bpm
+    for p in pings {
+        let w = base + (p.at * RATE).to_i64()
+        match p.kind {
+            bloodstream.game.P_BEAT => {
+                let bar = p.tone / 8 % 4
+                if p.tone % 8 == 0 || bar != s.chord { s.chord = bar; for i in 0..4u64 { s.pad_to[i] = hz(s.tone(i) + (if i == 0 { 0.0f32 } else { 12.0f32 })) } }
+                s.add(KICK, w, 0.34, 46.0, 0.95, 640.0, 0.05)
+                s.add(KICK, w + (beat_s * 0.30 * RATE).to_i64(), 0.22, 58.0, 0.42, 640.0, 0.05)
+                if rush { s.add(KICK, w + (beat_s * 0.5 * RATE).to_i64(), 0.24, 50.0, 0.7, 640.0, 0.05) }
+                if (s.fight > 0.5 || rush) && p.tone % 2 == 1 { s.add(CLAP, w, 0.20, 1700.0, if rush { 0.34 } else { 0.18 }, 660.0, 0.35) }
+            }
+            bloodstream.game.P_STEP => {
+                let k = p.tone % 16
+                if s.fight > 0.3 {
+                    let hard: f32 = if k % 4 == 2 { 0.13 } else if k % 2 == 0 { 0.075 } else { 0.045 }
+                    s.add(HAT, w, if k % 4 == 2 { 0.09 } else { 0.035 }, 8000.0, hard * s.fight * (if rush { 1.6f32 } else { 1.0f32 }), 780.0, 0.05)
+                    if k == 0 || k == 3 || k == 6 || k == 8 || k == 11 || k == 14 { s.add(BASS, w, 0.20, hz(s.tone(0) - 12.0), 0.30 * s.fight, 640.0, 0.03) }
+                }
+                if s.fight < 0.7 && (k == 0 || k == 6 || k == 10) { s.add(BELL, w, 1.6, s.climb(p.tone / 3 + k, 1.0), 0.055 * (1.0 - s.fight), 300.0 + k.to_f32() * 60.0, 0.8) }
+            }
+            bloodstream.game.P_SHOT => s.add(PLUCK, w, 0.26, s.climb(p.tone, 1.0), 0.15 * p.power, p.x, 0.22)
+            bloodstream.game.P_GRAB => s.add(GULP, w, 0.24, hz(s.tone(p.tone) - 12.0), 0.42, p.x, 0.12)
+            bloodstream.game.P_CLOT => s.add(THREAD, w, 0.14, s.climb(p.tone, 0.0), 0.12, p.x, 0.15)
+            bloodstream.game.P_ANTI => s.add(BELL, w, 1.1, s.climb(p.tone + 2, 2.0), 0.11, p.x, 0.55)
+            bloodstream.game.P_BURST => { s.add(BLAST, w, 0.42, 900.0, 0.36, p.x, 0.30); s.add(PLUCK, w, 0.4, s.climb(p.tone, 0.0), 0.16, p.x, 0.3) }
+            bloodstream.game.P_LANCE => s.add(LANCE, w, 0.55, s.climb(p.tone, 1.0), 0.24, p.x, 0.40)
+            bloodstream.game.P_KILL => {
+                let up = [0.0f32, 2.0, 3.0, 5.0, 7.0, 10.0, 12.0, 14.0, 15.0, 17.0]
+                s.add(POP, w, 0.12, hz(KEYS[s.which] + 24.0 + up[std.num.min(p.tone, 9)]), 0.13, p.x, 0.22)
+            }
+            bloodstream.game.P_BIG => { s.add(BOOM, w, if p.tone == 1 { 1.8 } else { 0.7 }, 74.0, 0.75, p.x, 0.40); s.add(BLAST, w, 0.6, 500.0, 0.4, p.x, 0.4) }
+            bloodstream.game.P_HURT => { s.add(GROWL, w, 0.7, hz(KEYS[s.which] - 11.0), 0.50, p.x, 0.25); s.add(BOOM, w, 0.6, 60.0, 0.8, p.x, 0.2) }
+            bloodstream.game.P_ZAP => s.add(SPARK, w, 0.10, s.climb(p.tone, 2.0), 0.13, p.x, 0.18)
+            bloodstream.game.P_BUILD => { for i in 0..3u64 { s.add(PLUCK, w + i.to_i64() * 1900, 0.5, s.climb(i + p.tone, 1.0), 0.17, p.x, 0.35) }; s.add(GULP, w, 0.2, 90.0, 0.4, p.x, 0.1) }
+            bloodstream.game.P_RAISE => { for i in 0..5u64 { s.add(BELL, w + i.to_i64() * 1700, 1.0, s.climb(i, 1.0), 0.13, p.x, 0.5) } }
+            bloodstream.game.P_SELL => { for i in 0..3u64 { s.add(PLUCK, w + i.to_i64() * 1900, 0.3, s.climb(3 - i, 1.0), 0.14, p.x, 0.3) } }
+            bloodstream.game.P_NO => { s.add(THREAD, w, 0.12, 98.0, 0.35, p.x, 0.05); s.add(THREAD, w + 3400, 0.14, 92.0, 0.35, p.x, 0.05) }
+            bloodstream.game.P_WAVE => { s.add(RISE, w, 1.3, hz(s.tone(0) - 12.0), 0.30, 640.0, 0.5); s.add(BOOM, w, 1.2, 55.0, 0.7, 640.0, 0.4) }
+            bloodstream.game.P_CLEAR => { for i in 0..8u64 { s.add(BELL, w + i.to_i64() * 2600, 1.4, s.climb(i, 1.0), 0.12, 300.0 + i.to_f32() * 90.0, 0.6) } }
+            bloodstream.game.P_CARD => { for i in 0..6u64 { s.add(BELL, w + i.to_i64() * 2200, 1.8, s.climb(5 - i % 6, 1.0), 0.12, 420.0 + i.to_f32() * 80.0, 0.7) } }
+            bloodstream.game.P_FUSE => { s.add(RISE, w, 0.9, hz(s.tone(0)), 0.42, 640.0, 0.4); s.add(BOOM, w, 1.0, 80.0, 0.9, 640.0, 0.4) }
+            bloodstream.game.P_WIN => { for i in 0..16u64 { s.add(BELL, w + i.to_i64() * 4200, 2.2, hz(KEYS[s.which] + 12.0 + [0.0f32, 4.0, 7.0, 11.0][i % 4] + 12.0 * (i / 4 % 3).to_f32()), 0.14, 200.0 + i.to_f32() * 55.0, 0.7) } }
+            bloodstream.game.P_LOSE => { s.add(GROWL, w, 2.4, hz(KEYS[s.which] - 12.0), 0.5, 640.0, 0.5); s.add(BOOM, w, 2.4, 48.0, 0.9, 640.0, 0.5) }
+            bloodstream.game.P_POP => s.add(GULP, w, 0.30, 170.0, 0.34, p.x, 0.35)
+            _ => s.add(BELL, w, 0.9, hz(KEYS[s.which] + 13.0), 0.12, p.x, 0.6)
+        }
+    }
+}
+
+/// A soft tick for menus.
+pub fn Sound.click(mut s: Sound, high: bool) { s.add(PLUCK, 0, 0.16, if high { 880.0 } else { 587.0 }, 0.13, 640.0, 0.2) }
+
+@inline fn wave(p: f32) -> f32 {
+    // A quick sine: parabola plus one correction, phase in turns.
+    let x = (p - p.floor()) * 2.0 - 1.0
+    let y = 4.0 * x * (1.0 - x.abs())
+    -(y * 0.775 + y * y.abs() * 0.225)
+}
+
+fn speak(mut v: Voice, n: u64, mut dry: [f32], mut send: [f32]) {
+    let dt = 1.0 / RATE
+    let from: u64 = if v.wait > 0 { std.num.min(v.wait.to_u64(), n) } else { 0 }
+    v.wait -= n.to_i64()
+    for i in from..n {
+        let u = v.t / v.len
+        if u >= 1.0 { break }
+        v.seed = v.seed ^ (v.seed << 13)
+        v.seed = v.seed ^ (v.seed >> 17)
+        v.seed = v.seed ^ (v.seed << 5)
+        let hiss = (v.seed >> 8).to_f32() / 8388608.0 - 1.0
+        let fall = (1.0 - u) * (1.0 - u)
+        let soft = (v.t * 900.0).min(1.0)
+        let out: f32 = match v.kind {
+            KICK => {
+                v.a += (v.hz + 120.0 * (1.0 - u).max(0.0) * (-v.t * 42.0).exp()) * dt
+                (wave(v.a) * fall + hiss * 0.12 * (-v.t * 260.0).exp()) * soft
+            }
+            PLUCK => {
+                v.a += v.hz * dt
+                v.b += v.hz * 2.0 * dt
+                wave(v.a + wave(v.b) * 0.22 * fall) * fall * soft
+            }
+            GULP => {
+                v.a += v.hz * (0.8 + 2.6 * u * u) * dt
+                v.b += (6.0 + 22.0 * u) * dt
+                wave(v.a) * (0.7 + 0.3 * wave(v.b)) * (u * 3.1416).sin()
+            }
+            BELL => {
+                v.a += v.hz * dt
+                v.b += v.hz * 3.01 * dt
+                (wave(v.a + wave(v.b) * 0.16 * fall * fall) + 0.3 * wave(v.a * 2.0)) * fall * fall * soft
+            }
+            THREAD => {
+                v.a += v.hz * dt
+                let tri = (v.a - v.a.floor() - 0.5).abs() * 4.0 - 1.0
+                tri * fall * fall * soft
+            }
+            BLAST => {
+                v.lp += (hiss - v.lp) * (0.30 * fall + 0.01)
+                v.a += (52.0 + 70.0 * fall * fall) * dt
+                (v.lp * 1.8 + wave(v.a) * 0.7) * fall * soft
+            }
+            LANCE => {
+                v.a += v.hz * (1.0 + 1.5 * (-v.t * 30.0).exp()) * dt
+                v.b += v.hz * 1.007 * dt
+                let saw = (v.a - v.a.floor()) + (v.b - v.b.floor()) - 1.0
+                v.lp += (saw - v.lp) * (0.05 + 0.5 * fall * fall)
+                (v.lp + hiss * 0.25 * (-v.t * 40.0).exp()) * fall * soft
+            }
+            POP => {
+                v.a += v.hz * (1.0 + 0.5 * u) * dt
+                wave(v.a) * fall * soft + hiss * 0.25 * (-v.t * 300.0).exp()
+            }
+            BOOM => {
+                v.a += v.hz * (0.45 + 0.75 * fall) * dt
+                v.lp += (hiss - v.lp) * 0.02
+                (wave(v.a) + v.lp * 1.6) * fall * soft
+            }
+            GROWL => {
+                v.a += v.hz * dt
+                v.b += v.hz * 1.06 * dt
+                let saw = (v.a - v.a.floor()) + (v.b - v.b.floor()) - 1.0
+                v.lp += (saw - v.lp) * (0.03 + 0.10 * fall)
+                v.lp * 1.5 * fall * soft
+            }
+            SPARK => {
+                v.a += v.hz * dt
+                let low = v.lp
+                v.lp += (hiss - v.lp) * 0.4
+                ((hiss - low) * 0.5 + ((v.a - v.a.floor()) - 0.5) * 0.7) * fall * fall * soft
+            }
+            HAT => { let low = v.lp; v.lp += (hiss - v.lp) * 0.62; (hiss - low) * 0.6 * fall * fall }
+            BASS => {
+                v.a += v.hz * dt
+                let saw = (v.a - v.a.floor()) * 2.0 - 1.0
+                v.lp += (saw - v.lp) * (0.015 + 0.10 * fall * fall)
+                (v.lp + wave(v.a) * 0.7) * fall.sqrt() * soft
+            }
+            RISE => {
+                v.a += v.hz * (1.0 + u * 1.0) * dt
+                v.lp += (hiss - v.lp) * (0.02 + 0.25 * u * u)
+                (v.lp * 1.2 + ((v.a - v.a.floor()) - 0.5) * 0.35) * u * u * (1.0 - u).min(0.1) * 10.0
+            }
+            _ => { let low = v.lp; v.lp += (hiss - v.lp) * 0.28; (v.lp - low * 0.3) * 1.6 * fall * fall }
+        }
+        let y = out * v.amp
+        dry[i * 2] += y * v.l
+        dry[i * 2 + 1] += y * v.r
+        send[i] += y * v.wet
+        v.t += dt
+    }
+}
+
+fn soft_clip(x: f32) -> f32 { let y = x.clamp(-2.4, 2.4); y * (27.0 + y * y) / (27.0 + 9.0 * y * y) }
+
+/// Computes the next `mix.len() / 2` frames of stereo sound.
+pub fn Sound.fill(mut s: Sound, mut mix: [f32]) {
+    let n = mix.len() / 2
+    for i in 0..n * 2 { s.dry[i] = 0.0 }
+    for i in 0..n { s.send[i] = 0.0 }
+    let k: u64 = 0
+    while k < s.voices.len() {
+        let v = s.voices[k]
+        if v.kind == KICK && v.wait < n.to_i64() && v.t == 0.0 { s.duck = s.duck.max(v.amp) }
+        speak(mut v, n, mut s.dry, mut s.send)
+        s.voices[k] = v
+        if v.t >= v.len { let last = s.voices.len() - 1; s.voices[k] = s.voices[last]; s.voices.truncate(last) } else { k += 1 }
+    }
+    let dt = 1.0 / RATE
+    let open = 0.010 + 0.030 * s.fight
+    for i in 0..n {
+        // The pad breathes: every beat ducks it.
+        s.duck *= 0.99990
+        let breath = 1.0 - s.duck * 0.62
+        let pl: f32 = 0.0
+        let pr: f32 = 0.0
+        for c in 0..4u64 {
+            s.pad[c] += (s.pad_to[c] - s.pad[c]) * 0.0004
+            s.pad_phase[c * 2] += s.pad[c] * 0.9965 * dt
+            s.pad_phase[c * 2 + 1] += s.pad[c] * 1.0035 * dt
+            if s.pad_phase[c * 2] > 1.0 { s.pad_phase[c * 2] -= 1.0 }
+            if s.pad_phase[c * 2 + 1] > 1.0 { s.pad_phase[c * 2 + 1] -= 1.0 }
+            let saw = s.pad_phase[c * 2] + s.pad_phase[c * 2 + 1] - 1.0
+            s.pad_lp[c] += (saw - s.pad_lp[c]) * open
+            if c % 2 == 0 { pl += s.pad_lp[c]; pr += s.pad_lp[c] * 0.4 } else { pr += s.pad_lp[c]; pl += s.pad_lp[c] * 0.4 }
+        }
+        s.dry[i * 2] += pl * 0.13 * breath
+        s.dry[i * 2 + 1] += pr * 0.13 * breath
+        s.send[i] += (pl + pr) * 0.05 * breath
+    }
+    for i in 0..n {
+        let x = s.send[i] * 0.32
+        let wl: f32 = 0.0
+        let wr: f32 = 0.0
+        for c in 0..8u64 {
+            let at = c * COMB_MAX + s.comb_at[c]
+            let y = s.combs[at]
+            s.comb_lp[c] += (y - s.comb_lp[c]) * 0.62
+            s.combs[at] = x + s.comb_lp[c] * 0.86
+            s.comb_at[c] = (s.comb_at[c] + 1) % COMBS[c]
+            if c < 4 { wl += y } else { wr += y }
+        }
+        for c in 0..4u64 {
+            let at = c * PASS_MAX + s.pass_at[c]
+            let y = s.passes[at]
+            let e: f32 = if c < 2 { wl } else { wr }
+            s.passes[at] = e + y * 0.5
+            let o = y - e * 0.5
+            if c < 2 { wl = o } else { wr = o }
+            s.pass_at[c] = (s.pass_at[c] + 1) % PASSES[c]
+        }
+        s.dull += (s.dull_to - s.dull) * 0.0002
+        s.volume += (s.volume_to - s.volume) * 0.0004
+        let l = s.dry[i * 2] + wl
+        let r = s.dry[i * 2 + 1] + wr
+        s.dl += (l - s.dl) * s.dull
+        s.dr += (r - s.dr) * s.dull
+        mix[i * 2] = soft_clip(s.dl * 0.95) * s.volume * 0.85
+        mix[i * 2 + 1] = soft_clip(s.dr * 0.95) * s.volume * 0.85
+    }
+    s.made += n
+}

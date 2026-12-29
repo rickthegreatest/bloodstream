@@ -1,0 +1,149 @@
+namespace bloodstream
+
+
+fn num(args: [str], i: u64, or: u64) -> u64 { if args.len() > i { std.num.parse_u64(args[i]) ?? or } else { or } }
+
+/// Development aid: `bloodstream shot MAP SECONDS FILE [ENERGY] [MODE] [X] [Y]` saves one picture.
+fn snapshot(args: [str]) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } {
+    let which = num(args, 1, 0)
+    let a = bloodstream.app.App.new()
+    a.g = bloodstream.game.Game.new(which, 11u32)
+    a.g.energy = num(args, 4, 200).to_f32()
+    a.bot = bloodstream.bot.Bot.new(a.g, bloodstream.bot.CLEVER)
+    a.veil = 0.0
+    a.end_age = 2.0
+    a.hint_age = 2.0
+    if num(args, 2, 10) > 100 { a.hint = 9 }
+    a.mode = num(args, 5, 1).to_u32()
+    // 10 shows the memory cards, 11 a sheet with paths, 12 a sheet with partners to fuse with.
+    let scene = a.mode
+    if scene >= 10u32 { a.mode = 1u32 }
+    a.x = num(args, 6, 700).to_f32()
+    a.y = num(args, 7, 420).to_f32()
+    let k = bloodstream.ink.Canvas.new(1920, 1080)
+    let t = std.perf.now_ns()
+    for _ in 0..num(args, 2, 10) * 60 { a.bot.play(mut a.g); a.g.pings.clear(); a.g.step(1.0 / 60.0); a.clock += 1.0 / 60.0 }
+    if scene == 10u32 { a.g.offer = [3, 0, 9]; a.card_age = 2.0 }
+    if scene >= 11u32 {
+        a.g.energy = 900.0
+        a.g.guards.clear()
+        let (cx, cy): (f32, f32) = (0.0, 0.0)
+        for i in 0..4000u64 {
+            let x = 400.0 + (i % 60).to_f32() * 8.0
+            let y = 150.0 + (i / 60).to_f32() * 7.0
+            if cx == 0.0 && a.g.refuse(x, y) is .None && a.g.refuse(x + 42.0, y + 10.0) is .None && a.g.refuse(x + 14.0, y + 44.0) is .None && a.g.refuse(x - 40.0, y + 22.0) is .None { cx = x; cy = y }
+        }
+        for (kind, x, y) in [(0u64, 0.0f32, 0.0f32), (5, 42.0, 10.0), (3, 14.0, 44.0), (6, -40.0, 22.0)] { let _ = a.g.place(kind, cx + x, cy + y); a.g.energy = 900.0 }
+        for i in 0..a.g.guards.len() { a.g.guards[i].age = 2.0; let _ = a.g.raise(i, 0); a.g.energy = 900.0; if scene == 12u32 { let _ = a.g.raise(i, 1); a.g.energy = 900.0 } }
+        for i in 0..a.g.guards.len() { a.g.guards[i].kick = 0.0 }
+        a.g.sparks.clear()
+        a.g.shocks.clear()
+        a.chosen = a.g.guards[0].id
+    }
+    if args.len() > 8 { a.chosen = a.g.guards[num(args, 8, 0)].id }
+    if args.len() > 9 { a.build = .Some(num(args, 9, 0)) }
+    let u = std.perf.now_ns()
+    a.g.map.bake(mut k)
+    let v = std.perf.now_ns()
+    let total: u64 = 0
+    for _ in 0..20u64 {
+        a.draw(mut k)
+        let s = std.perf.now_ns()
+        k.render()
+        total += std.perf.now_ns() - s
+    }
+    std.sys.Stdio.eprintln("map $which wave ${a.g.wave} lives ${a.g.lives} foes ${a.g.foes.len()} guards ${a.g.guards.len()} step ${(u - t) / 1000 / std.num.max(num(args, 2, 10) * 60, 1)} us, paint ${(v - u) / 1000000} ms, render ${total / 20000} us, shapes ${k.cmds.len()}")
+    let _ = bloodstream.shot.save(args[3], k.out, k.w, k.h)
+}
+
+fn picture(sharp: bool) -> bloodstream.ink.Canvas { if sharp { bloodstream.ink.Canvas.new(2560, 1440) } else { bloodstream.ink.Canvas.new(1920, 1080) } }
+
+/// Runs the game. `limit` frames (0 = until closed) lets a check time the real window.
+fn play(limit: u64, force: bool) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.tasks.Tasks, bloodstream.mac.Sys } {
+    let screen = bloodstream.mac.Screen.open(c"Bloodstream", 1920, 1080)
+    let k = picture(false)
+    let a = bloodstream.app.App.new()
+    let (best, far) = bloodstream.saves.load()
+    a.best = best
+    a.far = far
+    let pace = bloodstream.pace.Pace {}
+    let load: f32 = 0.0
+    let tired = false
+    let sound = bloodstream.sound.Sound.new()
+    let speaker = bloodstream.mac.Speaker.open()
+    let mix = Vec.filled<f32>(bloodstream.mac.CHUNK * 2, 0.0)
+    // The first sound wakes the audio hardware, which takes a moment; do it before the show starts.
+    for _ in 0..12u64 { sound.fill(mut mix); speaker.play(mix) }
+    speaker.start()
+
+    let ahead: u64 = 1700
+    let last = std.perf.now_ns()
+    let frames: u64 = 0
+    let slow: u64 = 0
+    let work: u64 = 0
+    let worst: u64 = 0
+    let late: u64 = 0
+    let begun = last
+    while screen.alive() && !a.quit && (limit == 0 || frames < limit) {
+        let pool = bloodstream.mac.Sys.pool_push()
+        defer bloodstream.mac.Sys.pool_pop(pool)
+        // Full screen gets a sharper picture, unless this Mac turns out too slow for it.
+        let sharp = force || screen.wide() > 2100.0 && !tired
+        if sharp != (k.w == 2560) { k = picture(sharp); screen.resize(k.w, k.h); a.baked = 99; load = 0.0 }
+        let slot = screen.next()
+        let start = std.perf.now_ns()
+        screen.poll(if slot is .None { 0.03 } else { 0.0 })
+        let real = ((start - last).to_f32() / 1.0e9).clamp(0.0005, 0.05)
+        last = start
+        let dt = pace.step(real)
+        if real > 0.024 { late += 1 }
+
+        a.update(screen.input, dt)
+        if a.full { a.full = false; screen.toggle_full() }
+        let front = screen.in_front()
+        if !front && a.mode == bloodstream.app.PLAY && limit == 0 { a.mode = bloodstream.app.PAUSE }
+        a.g.pings.clear()
+        a.run(dt)
+
+        sound.volume_to = if a.muted || !front && limit == 0 { 0.0 } else if a.mode == bloodstream.app.TITLE { 0.55 } else { 1.0 }
+        sound.dull_to = if a.mode == bloodstream.app.PAUSE || a.mode == bloodstream.app.BOOK { 0.035 } else if a.steps() == 0 { 0.10 } else if a.mode == bloodstream.app.END { 0.12 } else { 1.0 }
+        sound.hear(a.g, a.g.pings, dt)
+        for high in a.clicks { sound.click(high) }
+        a.clicks.clear()
+
+        let paint = a.swap()
+        let heard = speaker.heard()
+        let want: u64 = if paint { 20000 } else { ahead }
+        while speaker.written < heard + want && speaker.room(heard) { sound.fill(mut mix); speaker.play(mix) }
+        if paint { a.g.map.bake(mut k); a.baked = a.g.which; last = std.perf.now_ns() }
+
+        screen.cursor(a.pointer())
+        if slot is .Some(frame) {
+            a.draw(mut k)
+            k.render()
+            screen.present(frame, k.out)
+        }
+        if !a.saved { a.saved = true; bloodstream.saves.keep(a.best, a.far) }
+        let spent = std.perf.now_ns() - start
+        if !paint { load += (spent.to_f32() / 1.0e9 - load) * 0.02 }
+        if sharp && load > pace.rhythm.max(0.0083) * 0.85 { tired = true }
+        if !paint { work += spent; worst = std.num.max(worst, spent); if spent > 15_000_000 { slow += 1 } }
+        frames += 1
+    }
+    speaker.stop()
+    if limit > 0 {
+        let secs = (std.perf.now_ns() - begun).to_f64() / 1.0e9
+        std.sys.Stdio.eprintln("frames $frames in $secs s, work ${work / 1000 / std.num.max(frames, 1)} us average, ${worst / 1000} us worst, $slow over 15 ms, $late late, rhythm ${1.0 / pace.rhythm} Hz, picture ${k.w} wide, sound ${speaker.on} wrote ${speaker.written} heard ${speaker.heard()}")
+    }
+}
+
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { std.tasks.PoolTasks, std.sys.SystemFs, std.sys.SystemEnv, std.os.Libc, bloodstream.mac.Sys } {
+        let args = std.os.args()
+        if args.len() > 3 && args[0] == "shot" { snapshot(args) }
+        else if args.len() > 1 && args[0] == "time" { play(std.num.parse_u64(args[1]) ?? 300, args.len() > 2) }
+        else if args.len() > 2 && args[0] == "pack" { bloodstream.pack.app(args[1], args[2]) }
+        else { play(0, false) }
+    }
+    0
+}

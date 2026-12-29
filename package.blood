@@ -1,0 +1,26 @@
+/// Bloodstream: a tower defense inside a human body. Every line is Blood; it talks straight to macOS.
+Package {
+    name: "bloodstream"
+    src: "src"
+    entry: "bloodstream.main"
+    ffi: Ffi {
+        symbols: [
+            "NSApplication", "NSWindow", "NSString", "NSDate", "NSColor", "NSCursor", "CAMetalLayer",
+            "sharedApplication", "setActivationPolicy:", "activateIgnoringOtherApps:", "finishLaunching",
+            "alloc", "init", "initWithContentRect:styleMask:backing:defer:", "setTitle:", "makeKeyAndOrderFront:", "center",
+            "setReleasedWhenClosed:", "isVisible", "isKeyWindow", "contentView", "setWantsLayer:", "setLayer:", "setOpaque:",
+            "setAcceptsMouseMovedEvents:", "setContentAspectRatio:", "setContentMinSize:", "setCollectionBehavior:", "toggleFullScreen:",
+            "setBackgroundColor:", "blackColor", "setAppearance:", "setTitlebarAppearsTransparent:", "bounds",
+            "stringWithUTF8String:", "dateWithTimeIntervalSinceNow:",
+            "nextEventMatchingMask:untilDate:inMode:dequeue:", "sendEvent:", "type", "keyCode", "isARepeat", "modifierFlags",
+            "locationInWindow", "window", "mouseLocationOutsideOfEventStream", "backingScaleFactor", "crosshairCursor", "arrowCursor", "pointingHandCursor", "set",
+            "setDevice:", "setPixelFormat:", "setFramebufferOnly:", "setDrawableSize:", "setMaximumDrawableCount:",
+            "setDisplaySyncEnabled:", "setContentsGravity:", "nextDrawable", "texture", "newCommandQueue", "commandBuffer",
+            "presentDrawable:", "commit", "replaceRegion:mipmapLevel:withBytes:bytesPerRow:",
+            "MTLCreateSystemDefaultDevice", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "memcpy",
+            "AudioQueueNewOutput", "AudioQueueAllocateBuffer", "AudioQueueEnqueueBuffer", "AudioQueueStart",
+            "AudioQueueStop", "AudioQueueGetCurrentTime", "bloodstream_audio_done",
+        ]
+        macos: Link { frameworks: ["AppKit", "QuartzCore", "Metal", "AudioToolbox"] }
+    }
+}

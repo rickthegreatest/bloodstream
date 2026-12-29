@@ -1,0 +1,44 @@
+namespace bloodstream.sound
+
+fn fight(which: u64, secs: u64) -> (Vec<f32>, u64) {
+    let g = bloodstream.game.Game.crowd(which, 21u32, 60)
+    g.energy = 6000.0
+    let b = bloodstream.bot.Bot.new(g, bloodstream.bot.CLEVER)
+    let s = Sound.new()
+    let out: Vec<f32> = []
+    let mix = Vec.filled<f32>(512, 0.0)
+    let most: u64 = 0
+    for _ in 0..secs * 60 {
+        g.pings.clear()
+        b.play(mut g)
+        g.step(1.0 / 60.0)
+        s.hear(g, g.pings, 1.0 / 60.0)
+        while s.made < (g.time * RATE).to_u64() + 1800 { s.fill(mut mix); for x in mix { out.push(x) } }
+        most = std.num.max(most, s.voices.len())
+    }
+    (out, most)
+}
+
+test "a whole fight stays loud enough, never clips and never breaks" {
+    for w in 0..3u64 {
+        let (out, most) = fight(w, 30)
+        let sum: f64 = 0.0
+        let peak: f32 = 0.0
+        for x in out { assert x.is_finite(); peak = peak.max(x.abs()); sum += (x * x).to_f64() }
+        let loud = (sum / out.len().to_f64()).sqrt()
+        assert peak <= 0.90
+        assert loud > 0.03 && loud < 0.35
+        assert most < 72
+    }
+}
+
+test "the heart is heard on time" {
+    // A lone beat, asked for 5 ms into the step, must start within a millisecond of that.
+    let g = bloodstream.game.Game.crowd(0, 2u32, 20)
+    let s = Sound.new()
+    s.mark = 0.0
+    s.hear(g, [bloodstream.game.Ping { kind: bloodstream.game.P_BEAT, x: 640.0, tone: 0, power: 1.0, at: 0.0 }], 0.0)
+    s.hear(g, [bloodstream.game.Ping { kind: bloodstream.game.P_BEAT, x: 640.0, tone: 1, power: 1.0, at: 0.005 }], 0.0)
+    let gap = s.voices[2].wait - s.voices[0].wait
+    assert gap >= 192 && gap <= 288
+}

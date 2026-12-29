@@ -1,0 +1,25 @@
+/// Development aid: writes the finished picture to a BMP file.
+namespace bloodstream.shot
+
+fn put(mut v: Vec<u8>, n: u64, bytes: u64) { let left = n
+    for _ in 0..bytes { v.push((left & 255).to_u8()); left = left >> 8 } }
+
+pub fn save(path: str, px: [u32], w: u64, h: u64) -> bool needs { std.sys.Fs } {
+    let v: Vec<u8> = Vec.with_capacity(54 + w * h * 4)
+    v.push(66u8)
+    v.push(77u8)
+    put(mut v, 54 + w * h * 4, 4)
+    put(mut v, 0, 4)
+    put(mut v, 54, 4)
+    put(mut v, 40, 4)
+    put(mut v, w, 4)
+    put(mut v, h, 4)
+    put(mut v, 1, 2)
+    put(mut v, 32, 2)
+    put(mut v, 0, 24)
+    for j in 0..h {
+        let y = h - 1 - j
+        for x in 0..w { put(mut v, px[y * w + x].to_u64(), 4) }
+    }
+    try { std.sys.Fs.write(path, v)?; true } catch { std.sys.IoError { .. } => false }
+}

@@ -1,0 +1,28 @@
+namespace bloodstream.pace
+
+test "every screen speed runs the game at the same speed, evenly" {
+    for rate in [30.0f32, 50.0, 60.0, 75.0, 100.0, 120.0, 144.0, 165.0] {
+        let p = Pace {}
+        let dice: u32 = 77u32
+        let real: f64 = 0.0
+        let was: f32 = 0.0
+        let game: f64 = 0.0
+        let low: f32 = 1.0
+        let high: f32 = 0.0
+        for i in 0..2400u64 {
+            dice = dice ^ (dice << 13)
+            dice = dice ^ (dice >> 17)
+            dice = dice ^ (dice << 5)
+            let wobble = ((dice >> 8).to_f32() / 16777216.0 - 0.5) * 0.0012
+            // Frames arrive on the screen's beat, each noticed up to 0.6 ms early or late.
+            let t = 1.0 / rate + wobble - was
+            was = wobble
+            let dt = p.step(t)
+            real += t.to_f64()
+            game += dt.to_f64()
+            if i > 300 { low = low.min(dt * rate); high = high.max(dt * rate) }
+        }
+        assert (real - game).abs() < 0.03
+        assert low > 0.97 && high < 1.03
+    }
+}

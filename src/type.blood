@@ -1,0 +1,144 @@
+/// Lettering drawn with strokes. Each letter is a few pen paths on a 12-high grid, written as
+/// pairs of base-13 digits (x then y); a leading `~` rounds the corners.
+namespace bloodstream.type
+
+const SHAPES: [str; 53] = [
+    "A 0c408c/1878", "B 0c00/~00707606/~06868c0c", "C ~8380000c8c89", "D 0c00/~00808c0c", "E 80000c8c/0666", "F 80000c/0666",
+    "G ~8380000c8c8757", "H 000c/808c/0686", "I 000c", "J ~606c0c09", "K 000c/8007/348c", "L 000c7c", "M 0c0057a0ac", "N 0c008c80",
+    "O ~40808c0c0040", "P 0c00/~00808707", "Q ~40808c0c0040/5a8d", "R 0c00/~00808707/478c", "S ~83800006868c0c09", "T 0080/404c",
+    "U ~000c8c80", "V 004c80", "W 003c639cc0", "X 008c/800c", "Y 004680/464c", "Z 00800c8c",
+    "0 ~30707c0c0030", "1 02303c", "2 ~03007076060c/0c7c", "3 ~0300606525/~35757c0c09", "4 5c500888", "5 700005/~05757c0c0a", "6 ~7370000c7c7505", "7 00702c",
+    "8 ~306065151030/~35757c0c0535", "9 ~77070070 7c0c09", ". 0c0c", ", 1c0d", "! 0008/0c0c", "? ~030070763638/3c3c", ": 0404/0a0a", "- 0656", "+ 0686/424a",
+    "/ 0c60", "' 0003", "( ~30000c3c", ") ~00303c0c", "% 0c80/1111/7b7b", "> 02460a", "< 42064a", "= 0484/0888", "* 224a/422a/0666", "^ 044084",
+]
+
+@derive(Copy) struct Seg { x0: f32, y0: f32, x1: f32, y1: f32 }
+@derive(Copy) struct Glyph { first: u64 = 0, count: u64 = 0, wide: f32 = 4.0 }
+
+pub struct Type { segs: Vec<Seg>, glyphs: Vec<Glyph> }
+
+@derive(Copy, Eq) pub enum Side { Left, Middle, Right }
+
+fn digit(b: u8) -> f32 { if b >= 97u8 { (b - 87u8).to_f32() } else { (b - 48u8).to_f32() } }
+
+pub fn Type.new() -> Type {
+    let t = Type { segs: [], glyphs: Vec.filled<Glyph>(128, Glyph {}) }
+    for s in SHAPES { t.add(s) }
+    t
+}
+
+fn Type.add(mut t: Type, code: [u8]) {
+    let first = t.segs.len()
+    let wide: f32 = 0.0
+    let xs: Vec<f32> = []
+    let ys: Vec<f32> = []
+    let round = false
+    let i: u64 = 2
+    while i <= code.len() {
+        let b: u8 = if i < code.len() { code[i] } else { 47u8 }
+        if b == 126u8 { round = true; i += 1; continue }
+        if b == 32u8 { i += 1; continue }
+        if b == 47u8 {
+            t.path(xs, ys, round)
+            xs.clear()
+            ys.clear()
+            round = false
+            i += 1
+            continue
+        }
+        let x = digit(b)
+        wide = wide.max(x)
+        xs.push(x)
+        ys.push(digit(code[i + 1]))
+        i += 2
+    }
+    t.glyphs[code[0].to_u64()] = Glyph { first, count: t.segs.len() - first, wide }
+}
+
+fn Type.path(mut t: Type, xs: [f32], ys: [f32], round: bool) {
+    let n = xs.len()
+    if n < 2 { return }
+    let px = xs[0]
+    let py = ys[0]
+    for i in 1..n {
+        let last = i + 1 == n
+        if !round || last {
+            t.segs.push(Seg { x0: px, y0: py, x1: xs[i], y1: ys[i] })
+            px = xs[i]
+            py = ys[i]
+            continue
+        }
+        let ax = xs[i] - xs[i - 1]
+        let ay = ys[i] - ys[i - 1]
+        let bx = xs[i + 1] - xs[i]
+        let by = ys[i + 1] - ys[i]
+        let la = std.f32.hypot(ax, ay).max(0.01)
+        let lb = std.f32.hypot(bx, by).max(0.01)
+        let ka = std.f32.min(3.0, la * (if i == 1 { 0.95f32 } else { 0.5f32 })) / la
+        let kb = std.f32.min(3.0, lb * (if i + 2 == n { 0.95f32 } else { 0.5f32 })) / lb
+        let sx = xs[i] - ax * ka
+        let sy = ys[i] - ay * ka
+        let ex = xs[i] + bx * kb
+        let ey = ys[i] + by * kb
+        t.segs.push(Seg { x0: px, y0: py, x1: sx, y1: sy })
+        px = sx
+        py = sy
+        for k in 1..=4u64 {
+            let u = k.to_f32() * 0.25
+            let v = 1.0 - u
+            let x = v * v * sx + 2.0 * u * v * xs[i] + u * u * ex
+            let y = v * v * sy + 2.0 * u * v * ys[i] + u * u * ey
+            t.segs.push(Seg { x0: px, y0: py, x1: x, y1: y })
+            px = x
+            py = y
+        }
+    }
+}
+
+fn upper(b: u8) -> u64 { (if b >= 97u8 && b <= 122u8 { b - 32u8 } else if b < 128u8 { b } else { 32u8 }).to_u64() }
+
+/// How wide `s` is at `size` units tall, with `track` extra units between letters.
+pub fn Type.width(t: Type, s: [u8], size: f32, track: f32) -> f32 {
+    let k = size / 12.0
+    let sum: f32 = 0.0
+    for b in s { sum += (t.glyphs[upper(b)].wide + 3.4) * k + track }
+    (sum - track - 3.4 * k).max(0.0)
+}
+
+/// Writes `s` with its cap height equal to `size`; `y` is the top of the letters.
+pub fn Type.write(t: Type, mut c: bloodstream.ink.Canvas, s: [u8], x: f32, y: f32, size: f32, ink: bloodstream.ink.Rgb, a: f32, weight: f32, track: f32, side: Side) {
+    if a <= 0.004 { return }
+    let k = size / 12.0
+    let at = match side {
+        Side.Left => x
+        Side.Middle => x - t.width(s, size, track) * 0.5
+        Side.Right => x - t.width(s, size, track)
+    }
+    for b in s {
+        let g = t.glyphs[upper(b)]
+        for i in g.first..g.first + g.count {
+            let e = t.segs[i]
+            c.stroke(at + e.x0 * k, y + e.y0 * k, weight, at + e.x1 * k, y + e.y1 * k, weight, ink, a, 0.75)
+        }
+        at += (g.wide + 3.4) * k + track
+    }
+}
+
+/// The same strokes as a soft light, for glowing titles.
+pub fn Type.glow(t: Type, mut c: bloodstream.ink.Canvas, s: [u8], x: f32, y: f32, size: f32, ink: bloodstream.ink.Rgb, a: f32, reach: f32, track: f32, side: Side) {
+    if a <= 0.004 { return }
+    let k = size / 12.0
+    let at = match side {
+        Side.Left => x
+        Side.Middle => x - t.width(s, size, track) * 0.5
+        Side.Right => x - t.width(s, size, track)
+    }
+    for b in s {
+        let g = t.glyphs[upper(b)]
+        for i in g.first..g.first + g.count {
+            let e = t.segs[i]
+            c.beam(at + e.x0 * k, y + e.y0 * k, reach, at + e.x1 * k, y + e.y1 * k, reach, ink, a)
+        }
+        at += (g.wide + 3.4) * k + track
+    }
+}

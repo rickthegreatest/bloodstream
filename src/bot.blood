@@ -1,0 +1,158 @@
+/// A robot player: it proves the maps can be won, and plays the demo behind the title.
+namespace bloodstream.bot
+
+@derive(Copy) struct Spot { x: f32, y: f32, near: f32, wide: f32, left: f32 }
+pub struct Bot { spots: Vec<Spot>, turn: u64, last: u64, style: u64, pair: u64, mate: u32 }
+
+pub const CASUAL: u64 = 0
+pub const CLEVER: u64 = 1
+/// Clever, but fills the body with marrow first.
+pub const BANKER: u64 = 2
+/// Clever, with one marrow from wave 3 that grows at waves 6 and 9.
+pub const THRIFTY: u64 = 3
+/// 10 + a kind buys only that kind; 100 + a fused kind builds only that fusion.
+pub fn Bot.new(g: bloodstream.game.Game, style: u64) -> Bot {
+    let b = Bot { spots: [], turn: 0, last: 0, style, pair: 0, mate: 0u32 }
+    let y: f32 = 40.0
+    while y < bloodstream.game.FLOOR - 16.0 {
+        let x: f32 = 40.0
+        while x < 1240.0 {
+            if g.refuse(x, y) is .None {
+                let near: f32 = 0.0
+                let wide: f32 = 0.0
+                let left: f32 = 0.0
+                for n in g.map.nodes {
+                    if n.x < 20.0 || n.y < 10.0 { continue }
+                    let d = std.f32.hypot(n.x - x, n.y - y)
+                    if d < 105.0 { near += 1.0; left += n.left }
+                    if d < 240.0 { wide += 1.0 }
+                }
+                if near > 6.0 { b.spots.push(Spot { x, y, near, wide, left: left / near }) }
+            }
+            x += 18.0
+        }
+        y += 18.0
+    }
+    b
+}
+
+const PLAN: [u64; 18] = [0, 0, 1, 3, 0, 2, 4, 5, 1, 6, 3, 0, 5, 2, 4, 3, 5, 1]
+/// Fusions a clever player works towards, best use first.
+const DREAMS: [u64; 15] = [12, 20, 17, 11, 8, 13, 21, 22, 9, 15, 10, 19, 16, 18, 14]
+
+pub fn Bot.play(mut b: Bot, mut g: bloodstream.game.Game) {
+    if g.state == bloodstream.game.WON || g.state == bloodstream.game.LOST { return }
+    if !g.offer.is_empty() { let _ = g.learn(b.choose(g)); return }
+    if g.sixteenth == b.last { return }
+    b.last = g.sixteenth
+    if g.wave == 0 && (g.guards.len() >= 4 || g.time > 8.0) { let _ = g.next_wave() }
+    if b.style == THRIFTY {
+        let at: Option<u64> = .None
+        for i in 0..g.guards.len() { if g.guards[i].kind == bloodstream.cast.MARROW { at = .Some(i) } }
+        if at is .Some(i) {
+            let level = g.guards[i].level
+            if (level == 1 && g.wave >= 6 || level == 2 && g.wave >= 9) && g.wave < 16 { let _ = g.raise(i, 1); return }
+        } else if g.wave >= 3 && g.wave < 12 { let _ = b.put(mut g, bloodstream.cast.MARROW, 0.0, 0.0, 9999.0); return }
+    }
+    if b.style == BANKER && g.wave >= 2 && g.wave < 12 {
+        let n: u64 = 0
+        let low: Option<u64> = .None
+        for i in 0..g.guards.len() { if g.guards[i].kind == bloodstream.cast.MARROW { n += 1; if g.guards[i].level < 3 { low = .Some(i) } } }
+        if n < g.wave + 2 && b.turn % 3 != 0 {
+            if low is .Some(i) { if g.raise(i, 1) { b.turn += 1 } }
+            else if b.put(mut g, bloodstream.cast.MARROW, 0.0, 0.0, 9999.0) { b.turn += 1 }
+            return
+        }
+        b.turn += 1
+    }
+    if b.style == CLEVER || b.style == BANKER || b.style == THRIFTY || b.style >= 100 { b.scheme(mut g) } else { b.shop(mut g) }
+}
+
+fn Bot.choose(b: Bot, g: bloodstream.game.Game) -> u64 {
+    if b.style == CASUAL { return g.wave % 3 }
+    let best: u64 = 0
+    let top: u64 = 99
+    for i in 0..g.offer.len() {
+        let order = match g.offer[i] { 3 => if g.wave < 8 { 0 } else { 8 }, 5 => 1, 9 => if g.wave < 12 { 2 } else { 9 }, 4 => 3, 11 => 4, 10 => if g.lives < 12 { 1 } else { 10 }, _ => 5 }
+        if order < top { top = order; best = i }
+    }
+    best
+}
+
+fn Bot.cost(g: bloodstream.game.Game, t: bloodstream.game.Guard) -> f32 { g.price(bloodstream.cast.stat(t.kind, t.level + 1, 1).cost) }
+
+/// Buys down a list, upgrading the cheapest cell every third time. Never fuses.
+fn Bot.shop(mut b: Bot, mut g: bloodstream.game.Game) {
+    let want: u64 = if b.style >= 10 { b.style - 10 } else { PLAN[b.turn % 18] }
+    if g.guards.len() >= 5 && b.turn % 5 >= 2 {
+        let pick: Option<u64> = .None
+        let low: f32 = 1.0e9
+        for i in 0..g.guards.len() {
+            let t = g.guards[i]
+            if t.level < 3 { let c = Bot.cost(g, t); if c < low { low = c; pick = .Some(i) } }
+        }
+        if pick is .Some(i) { if g.energy >= low { if g.raise(i, 1 + b.turn % 2) { b.turn += 1 } }; return }
+    }
+    if g.energy < g.price(bloodstream.cast.stat(want, 1, 0).cost) { return }
+    if b.put(mut g, want, 0.0, 0.0, 9999.0) { b.turn += 1 }
+}
+
+/// A sensible opening: whatever beats most of the next wave, plus something that slows.
+fn Bot.opener(g: bloodstream.game.Game) -> u64 {
+    let weight = [0.0f32, 0.0, 0.0]
+    for q in bloodstream.cast.wave(g.which, g.wave + 1) { let f = bloodstream.cast.breed(q.kind); weight[f.class] += f.hp * q.count.to_f32() * (if f.class == 1 { 2.0f32 } else { 1.0f32 }) }
+    for t in g.guards { let f = bloodstream.cast.family(t.kind).0; if f < 3 { weight[f] *= 0.62 } }
+    let c: u64 = if weight[0] >= weight[1] && weight[0] >= weight[2] { 0 } else if weight[1] >= weight[2] { 1 } else { 2 }
+    let slow = false
+    for t in g.guards { if t.kind == bloodstream.cast.PLATE { slow = true } }
+    match c { 0 => if g.guards.len() % 3 == 2 { 1 } else { 0 }, 1 => 3, _ => if slow { 4 } else { 2 } }
+}
+
+/// Opens like a person who reads the wave preview, then grows pairs of neighbours and fuses them.
+fn Bot.scheme(mut b: Bot, mut g: bloodstream.game.Game) {
+    if g.guards.len() < 4 + std.num.min(g.wave, 3) && g.wave < 6 { let _ = b.put(mut g, Bot.opener(g), 0.0, 0.0, 9999.0); return }
+    let dream = if b.style >= 100 { b.style - 100 } else { DREAMS[b.pair % 15] }
+    let (p, q) = bloodstream.cast.parents(dream)
+    // The first half: one that already stands, or else a new one wherever it covers most.
+    let first: Option<u64> = .None
+    for i in 0..g.guards.len() { if g.guards[i].id == b.mate { first = .Some(i) } }
+    if first is .None {
+        let level: u64 = 0
+        for i in 0..g.guards.len() { if g.guards[i].kind == p && g.guards[i].level > level { level = g.guards[i].level; first = .Some(i) } }
+        if first is .Some(i) { b.mate = g.guards[i].id }
+    }
+    let .Some(i) = first else {
+        if g.energy >= g.price(bloodstream.cast.stat(p, 1, 0).cost) && b.put(mut g, p, 0.0, 0.0, 9999.0) { b.mate = g.guards[g.guards.len() - 1].id }
+        return
+    }
+    let home = g.guards[i]
+    let other: Option<u64> = .None
+    for j in 0..g.guards.len() { let o = g.guards[j]; if o.kind == q && std.f32.hypot(o.x - home.x, o.y - home.y) <= bloodstream.cast.FUSE_REACH { other = .Some(j) } }
+    if home.level < 3 { let _ = g.energy >= Bot.cost(g, home) && g.raise(i, 1); return }
+    let .Some(j) = other else {
+        if g.energy >= g.price(bloodstream.cast.stat(q, 1, 0).cost) && !b.put(mut g, q, home.x, home.y, bloodstream.cast.FUSE_REACH - 4.0) { b.mate = 0u32; b.pair += 1 }
+        return
+    }
+    if g.guards[j].level < 3 { let _ = g.energy >= Bot.cost(g, g.guards[j]) && g.raise(j, 1); return }
+    if g.energy >= g.fuse_price() && g.fuse(i, j) { b.mate = 0u32; b.pair += 1 }
+}
+
+/// Places a cell at the best free spot within `r` of a point (or anywhere).
+pub fn Bot.put(b: Bot, mut g: bloodstream.game.Game, want: u64, x: f32, y: f32, r: f32) -> bool {
+    let q = bloodstream.cast.stat(want, 1, 0)
+    let top: f32 = -1.0
+    let at: u64 = 0
+    for i in 0..b.spots.len() {
+        let s = b.spots[i]
+        if r < 9000.0 && std.f32.hypot(s.x - x, s.y - y) > r { continue }
+        let score = if q.range > 200.0 { s.wide * 0.5 } else { s.near }
+        if want == bloodstream.cast.HELPER { score = 1.0; for t in g.guards { if std.f32.hypot(t.x - s.x, t.y - s.y) < q.range { score += 1.0 } } }
+        if want == bloodstream.cast.MARROW { score = 100.0 - s.wide }
+        // Spread the same kind out.
+        for t in g.guards { if t.kind == want && std.f32.hypot(t.x - s.x, t.y - s.y) < 170.0 { score *= 0.55 } }
+        if score > top && g.refuse(s.x, s.y) is .None { top = score; at = i }
+    }
+    if top <= 0.0 { return false }
+    let s = b.spots[at]
+    g.place(want, s.x, s.y)
+}

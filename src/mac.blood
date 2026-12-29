@@ -1,0 +1,251 @@
+/// The Mac itself: a window whose frames follow the screen's refresh, mouse, keys and sound.
+/// Blood calls macOS directly here; there is no other language in between.
+namespace bloodstream.mac
+
+@derive(Copy) @repr(transparent) pub struct Obj { priv raw: u64 }
+@derive(Copy) @repr(transparent) pub struct Cls { priv raw: u64 }
+@derive(Copy) @repr(C) pub struct Spot { x: f64, y: f64 }
+@derive(Copy) @repr(C) pub struct Area { x: f64, y: f64, w: f64, h: f64 }
+@derive(Copy) @repr(C) pub struct Region { x: u64, y: u64, z: u64, w: u64, h: u64, d: u64 }
+@derive(Copy) @repr(C) pub struct Wave { rate: f64, kind: u32, flags: u32, packet_bytes: u32, packet_frames: u32, frame_bytes: u32, channels: u32, bits: u32, reserved: u32 }
+
+pub extern service Sys {
+    @objc_class("NSApplication") fn c_app() -> Cls
+    @objc_class("NSWindow") fn c_window() -> Cls
+    @objc_class("NSString") fn c_string() -> Cls
+    @objc_class("NSDate") fn c_date() -> Cls
+    @objc_class("NSColor") fn c_color() -> Cls
+    @objc_class("NSCursor") fn c_cursor() -> Cls
+    @objc_class("CAMetalLayer") fn c_layer() -> Cls
+    @objc("sharedApplication") fn shared(c: Cls) -> Obj
+    @objc("setActivationPolicy:") fn policy(a: Obj, p: i64) -> bool
+    @objc("activateIgnoringOtherApps:") fn activate(a: Obj, b: bool)
+    @objc("finishLaunching") fn finish_launching(a: Obj)
+    @objc("alloc") fn alloc(c: Cls) -> Obj
+    @objc("init") fn init(o: Obj) -> Obj
+    @objc("initWithContentRect:styleMask:backing:defer:") fn init_window(w: Obj, move r: Area, style: u64, backing: u64, later: bool) -> Obj
+    @objc("setTitle:") fn set_title(w: Obj, s: Obj)
+    @objc("makeKeyAndOrderFront:") fn show(w: Obj, sender: Option<Obj>)
+    @objc("center") fn center(w: Obj)
+    @objc("setReleasedWhenClosed:") fn keep_after_close(w: Obj, b: bool)
+    @objc("setAcceptsMouseMovedEvents:") fn mouse_moves(w: Obj, b: bool)
+    @objc("setContentAspectRatio:") fn aspect(w: Obj, move s: Spot)
+    @objc("setContentMinSize:") fn min_size(w: Obj, move s: Spot)
+    @objc("setCollectionBehavior:") fn behavior(w: Obj, b: u64)
+    @objc("toggleFullScreen:") fn full_screen(w: Obj, sender: Option<Obj>)
+    @objc("isVisible") fn visible(w: Obj) -> bool
+    @objc("isKeyWindow") fn front(w: Obj) -> bool
+    @objc("contentView") fn view(w: Obj) -> Obj
+    @objc("backingScaleFactor") fn backing_scale(w: Obj) -> f64
+    @objc("bounds") fn bounds(v: Obj) -> Area
+    @objc("setWantsLayer:") fn wants_layer(v: Obj, b: bool)
+    @objc("setLayer:") fn set_layer(v: Obj, l: Obj)
+    @objc("setOpaque:") fn opaque(l: Obj, b: bool)
+    @objc("blackColor") fn black(c: Cls) -> Obj
+    @objc("setBackgroundColor:") fn set_background(w: Obj, c: Obj)
+    @objc("mouseLocationOutsideOfEventStream") fn mouse(w: Obj) -> Spot
+    @objc("crosshairCursor") fn crosshair(c: Cls) -> Obj
+    @objc("arrowCursor") fn arrow(c: Cls) -> Obj
+    @objc("pointingHandCursor") fn hand(c: Cls) -> Obj
+    @objc("set") fn use_cursor(c: Obj)
+    @objc("stringWithUTF8String:") fn str(c: Cls, s: std.ffi.CStr) -> Obj
+    @objc("dateWithTimeIntervalSinceNow:") fn date_in(c: Cls, s: f64) -> Obj
+    @objc("nextEventMatchingMask:untilDate:inMode:dequeue:") fn next_event(a: Obj, mask: u64, until: Option<Obj>, mode: Obj, take: bool) -> Option<Obj>
+    @objc("sendEvent:") fn send_event(a: Obj, e: Obj)
+    @objc("type") fn event_type(e: Obj) -> u64
+    @objc("keyCode") fn key_code(e: Obj) -> u16
+    @objc("isARepeat") fn repeated(e: Obj) -> bool
+    @objc("modifierFlags") fn modifiers(e: Obj) -> u64
+    @objc("setDevice:") fn set_device(l: Obj, d: Obj)
+    @objc("setPixelFormat:") fn set_format(l: Obj, f: u64)
+    @objc("setFramebufferOnly:") fn draw_only(l: Obj, b: bool)
+    @objc("setDrawableSize:") fn set_size(l: Obj, move s: Spot)
+    @objc("setMaximumDrawableCount:") fn set_frames(l: Obj, n: u64)
+    @objc("setDisplaySyncEnabled:") fn set_sync(l: Obj, b: bool)
+    @objc("setContentsGravity:") fn set_gravity(l: Obj, s: Obj)
+    @objc("nextDrawable") fn next_drawable(l: Obj) -> Option<Obj>
+    @objc("texture") fn texture(d: Obj) -> Obj
+    @objc("newCommandQueue") fn new_queue(d: Obj) -> Obj
+    @objc("commandBuffer") fn command_buffer(q: Obj) -> Obj
+    @objc("presentDrawable:") fn present(b: Obj, d: Obj)
+    @objc("commit") fn commit(b: Obj)
+    @objc("replaceRegion:mipmapLevel:withBytes:bytesPerRow:") fn upload(t: Obj, move r: Region, level: u64, @ptr px: [u32], stride: u64)
+    fn device() -> Obj = "MTLCreateSystemDefaultDevice"
+    fn pool_push() -> u64 = "objc_autoreleasePoolPush"
+    fn pool_pop(t: u64) = "objc_autoreleasePoolPop"
+    fn copy_in(@ptr mut dst: [u64], src: u64, n: u64) -> u64 = "memcpy"
+    fn copy_out(dst: u64, @ptr src: [f32], n: u64) -> u64 = "memcpy"
+    fn copy_word(dst: u64, @ptr src: [u32], n: u64) -> u64 = "memcpy"
+    fn aq_new(f: Wave, cb: std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u64, u64) -> ()>, ctx: u64, rl: u64, mode: u64, flags: u32, mut q: u64) -> i32 = "AudioQueueNewOutput"
+    fn aq_buffer(q: u64, bytes: u32, mut b: u64) -> i32 = "AudioQueueAllocateBuffer"
+    fn aq_enqueue(q: u64, b: u64, n: u32, d: u64) -> i32 = "AudioQueueEnqueueBuffer"
+    fn aq_start(q: u64, at: u64) -> i32 = "AudioQueueStart"
+    fn aq_stop(q: u64, now: bool) -> i32 = "AudioQueueStop"
+    fn aq_time(q: u64, line: u64, @ptr mut ts: [f64], broke: u64) -> i32 = "AudioQueueGetCurrentTime"
+    @c_symbol("bloodstream_audio_done") fn done_cb() -> std.ffi.CFn<fn(Option<std.ffi.Ptr<u8>>, u64, u64) -> ()>
+}
+
+/// macOS insists on being able to say a buffer finished; the game reads the clock instead.
+@c_fn("bloodstream_audio_done")
+pub fn audio_done(_ctx: Option<std.ffi.Ptr<u8>>, _q: u64, _b: u64) {}
+
+/// What the player did since the last frame.
+pub struct Input {
+    x: f32 = 0.0, y: f32 = 0.0, inside: bool = false,
+    down: bool = false, pressed: bool = false, released: bool = false, alt: bool = false,
+    keys: Vec<u16> = [],
+    space: bool = false,
+    quit: bool = false,
+}
+
+pub struct Screen { app: Obj, win: Obj, view: Obj, layer: Obj, queue: Obj, w: u64, h: u64, input: Input }
+
+fn text(s: std.ffi.CStr) -> Obj needs { Sys } { Sys.str(Sys.c_string(), s) }
+
+pub fn Screen.open(title: std.ffi.CStr, w: u64, h: u64) -> Screen needs { Sys } {
+    let app = Sys.shared(Sys.c_app())
+    let _ = Sys.policy(app, 0)
+    Sys.finish_launching(app)
+    let win = Sys.init_window(Sys.alloc(Sys.c_window()), Area { x: 0.0, y: 0.0, w: 1280.0, h: 720.0 }, 15, 2, false)
+    Sys.keep_after_close(win, false)
+    Sys.set_title(win, text(title))
+    Sys.set_background(win, Sys.black(Sys.c_color()))
+    Sys.aspect(win, Spot { x: 16.0, y: 9.0 })
+    Sys.min_size(win, Spot { x: 800.0, y: 450.0 })
+    Sys.behavior(win, 128)
+    Sys.mouse_moves(win, true)
+    let device = Sys.device()
+    let layer = Sys.init(Sys.alloc(Sys.c_layer()))
+    Sys.set_device(layer, device)
+    Sys.set_format(layer, 80)
+    Sys.draw_only(layer, false)
+    Sys.set_size(layer, Spot { x: w.to_f64(), y: h.to_f64() })
+    Sys.set_frames(layer, 3)
+    Sys.set_sync(layer, true)
+    Sys.set_gravity(layer, text(c"resizeAspect"))
+    Sys.opaque(layer, true)
+    let view = Sys.view(win)
+    Sys.set_layer(view, layer)
+    Sys.wants_layer(view, true)
+    Sys.center(win)
+    Sys.show(win, .None)
+    Sys.activate(app, true)
+    Screen { app, win, view, layer, queue: Sys.new_queue(device), w, h, input: Input {} }
+}
+
+pub fn Screen.alive(s: Screen) -> bool needs { Sys } { Sys.visible(s.win) && !s.input.quit }
+pub fn Screen.in_front(s: Screen) -> bool needs { Sys } { Sys.front(s.win) }
+pub fn Screen.toggle_full(s: Screen) needs { Sys } { Sys.full_screen(s.win, .None) }
+
+/// 0 arrow, 1 crosshair, 2 pointing hand. The real cursor keeps aiming free of any delay.
+pub fn Screen.cursor(s: Screen, kind: u32) needs { Sys } {
+    if !s.input.inside || !Sys.front(s.win) { return }
+    let c = Sys.c_cursor()
+    Sys.use_cursor(match kind { 1u32 => Sys.crosshair(c), 2u32 => Sys.hand(c), _ => Sys.arrow(c) })
+}
+/// How many real pixels wide the picture is on this screen.
+pub fn Screen.wide(s: Screen) -> f64 needs { Sys } { Sys.bounds(s.view).w * Sys.backing_scale(s.win) }
+pub fn Screen.resize(mut s: Screen, w: u64, h: u64) needs { Sys } {
+    s.w = w
+    s.h = h
+    Sys.set_size(s.layer, Spot { x: w.to_f64(), y: h.to_f64() })
+}
+
+/// Collects every waiting event, waiting up to `wait` seconds for the first one.
+pub fn Screen.poll(mut s: Screen, wait: f64) needs { Sys } {
+    s.input.pressed = false
+    s.input.released = false
+    s.input.alt = false
+    s.input.keys.clear()
+    let mode = text(c"kCFRunLoopDefaultMode")
+    let patience = wait
+    loop {
+        let .Some(e) = Sys.next_event(s.app, 0xFFFF_FFFF_FFFF_FFFFu64, .Some(Sys.date_in(Sys.c_date(), patience)), mode, true) else { break }
+        patience = 0.0
+        let kind = Sys.event_type(e)
+        match kind {
+            10 => {
+                let code = Sys.key_code(e)
+                let command = (Sys.modifiers(e) & 0x100000u64) != 0
+                if command && code == 12u16 { s.input.quit = true }
+                else if command { Sys.send_event(s.app, e) }
+                else if !Sys.repeated(e) {
+                    if code == 49u16 { s.input.space = true }
+                    s.input.keys.push(code)
+                }
+            }
+            11 => { if Sys.key_code(e) == 49u16 { s.input.space = false } }
+            _ => {
+                if kind == 1 && s.input.inside { s.input.down = true; s.input.pressed = true }
+                if kind == 2 { if s.input.down { s.input.released = true }; s.input.down = false }
+                if kind == 3 && s.input.inside { s.input.alt = true }
+                Sys.send_event(s.app, e)
+            }
+        }
+    }
+    let at = Sys.mouse(s.win)
+    let area = Sys.bounds(s.view)
+    if area.w > 1.0 && area.h > 1.0 {
+        let k = (area.w / 1280.0).min(area.h / 720.0)
+        s.input.x = ((at.x - (area.w - 1280.0 * k) * 0.5) / k).to_f32()
+        s.input.y = (720.0 - (at.y - (area.h - 720.0 * k) * 0.5) / k).to_f32()
+        s.input.inside = at.x >= 0.0 && at.y >= 0.0 && at.x < area.w && at.y < area.h
+    }
+}
+
+/// Waits for the screen to be ready for another frame. `None` while the window is hidden.
+pub fn Screen.next(s: Screen) -> Option<Obj> needs { Sys } { Sys.next_drawable(s.layer) }
+
+pub fn Screen.present(s: Screen, frame: Obj, px: [u32]) needs { Sys } {
+    Sys.upload(Sys.texture(frame), Region { x: 0, y: 0, z: 0, w: s.w, h: s.h, d: 1 }, 0, px, s.w * 4)
+    let b = Sys.command_buffer(s.queue)
+    Sys.present(b, frame)
+    Sys.commit(b)
+}
+
+// ---- sound -------------------------------------------------------------------------------------
+
+pub const RATE: f32 = 48000.0
+pub const CHUNK: u64 = 256
+const BUFFERS: u64 = 96
+
+pub struct Speaker { q: u64, bufs: Vec<u64>, data: Vec<u64>, next: u64, written: u64, on: bool, stamp: Vec<f64>, size: Vec<u32> }
+
+pub fn Speaker.open() -> Speaker needs { Sys } {
+    let bytes = (CHUNK * 8).to_u32()
+    let f = Wave { rate: 48000.0, kind: 0x6C70636Du32, flags: 9u32, packet_bytes: 8u32, packet_frames: 1u32, frame_bytes: 8u32, channels: 2u32, bits: 32u32, reserved: 0u32 }
+    let q: u64 = 0
+    let ok = Sys.aq_new(f, Sys.done_cb(), 0, 0, 0, 0u32, mut q) == 0i32 && q != 0
+    let s = Speaker { q, bufs: [], data: [], next: 0, written: 0, on: false, stamp: Vec.filled<f64>(8, 0.0), size: [bytes] }
+    if !ok { return s }
+    let head = Vec.filled<u64>(3, 0)
+    for _ in 0..BUFFERS {
+        let b: u64 = 0
+        if Sys.aq_buffer(q, bytes, mut b) != 0i32 || b == 0 { return s }
+        let _ = Sys.copy_in(mut head, b, 24)
+        s.bufs.push(b)
+        s.data.push(head[1])
+    }
+    s.on = true
+    s
+}
+
+/// How many sample frames have actually been heard.
+pub fn Speaker.heard(mut s: Speaker) -> u64 needs { Sys } {
+    if s.written == 0 || Sys.aq_time(s.q, 0, mut s.stamp, 0) != 0i32 { return 0 }
+    if s.stamp[0] > 0.0 { s.stamp[0].to_u64() } else { 0 }
+}
+
+/// Room for another chunk without overwriting one that is still waiting.
+pub fn Speaker.room(s: Speaker, heard: u64) -> bool { s.on && s.written + CHUNK < heard + (BUFFERS - 2) * CHUNK }
+
+pub fn Speaker.play(mut s: Speaker, mix: [f32]) needs { Sys } {
+    if !s.on { return }
+    let _ = Sys.copy_out(s.data[s.next], mix, CHUNK * 8)
+    let _ = Sys.copy_word(s.bufs[s.next] + 16, s.size, 4)
+    if Sys.aq_enqueue(s.q, s.bufs[s.next], 0u32, 0) != 0i32 { s.on = false; return }
+    s.next = (s.next + 1) % BUFFERS
+    s.written += CHUNK
+}
+pub fn Speaker.start(mut s: Speaker) needs { Sys } { if s.on && Sys.aq_start(s.q, 0) != 0i32 { s.on = false } }
+pub fn Speaker.stop(s: Speaker) needs { Sys } { if s.q != 0 { let _ = Sys.aq_stop(s.q, true) } }

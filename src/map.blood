@@ -1,0 +1,368 @@
+/// The body's plumbing: where the vessels run, how blood gets from a wound to the heart, and the
+/// still picture of tissue and vessel walls that every frame starts from.
+namespace bloodstream.map
+
+/// How far a pulse travels in one heartbeat.
+pub const PULSE: f32 = 560.0
+pub const STEP: f32 = 6.0
+
+@derive(Copy) pub struct P { x: f32, y: f32 }
+@derive(Copy) pub struct Node { x: f32, y: f32, nx: f32, ny: f32, r: f32, arc: f32, left: f32 }
+@derive(Copy) pub struct Edge { first: u64, count: u64, a: i32 = -1, b: i32 = -1, len: f32, entry: bool, share: f32 = 1.0 }
+@derive(Copy) struct Tube { x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32, a0: f32, a1: f32, edge: u64 }
+
+/// Tissue colours for one part of the body.
+@derive(Copy) pub struct Skin { deep: bloodstream.ink.Rgb, flesh: bloodstream.ink.Rgb, warm: bloodstream.ink.Rgb, wall: bloodstream.ink.Rgb, plasma: bloodstream.ink.Rgb, vein: bloodstream.ink.Rgb, scale: f32 }
+
+pub struct Map { nodes: Vec<Node>, edges: Vec<Edge>, entries: Vec<u64>, heart: P, skin: Skin, long: f32 }
+
+pub const MAPS: u64 = 3
+pub fn title(m: u64) -> str { match m { 0 => "THE CUT", 1 => "THE LUNGS", _ => "THE HEART" } }
+pub fn subtitle(m: u64) -> str {
+    match m { 0 => "A DIRTY WOUND ON THE ARM", 1 => "TWO WAYS IN, ONE WAY OUT", _ => "THE LAST STAND" }
+}
+
+/// Points per vessel. The first and last only steer the curve; blood runs between the others.
+fn vessel(m: u64, e: u64) -> Vec<f32> {
+    if m == 0 {
+        match e {
+            0 => [-260.0, 150.0, -70.0, 170.0, 90.0, 196.0, 236.0, 150.0, 372.0, 156.0, 452.0, 262.0, 470.0, 340.0]
+            1 => [430.0, 190.0, 452.0, 262.0, 540.0, 340.0, 660.0, 300.0, 730.0, 190.0, 850.0, 128.0, 966.0, 170.0, 1000.0, 262.0, 1010.0, 330.0]
+            2 => [410.0, 180.0, 452.0, 262.0, 436.0, 380.0, 330.0, 440.0, 316.0, 540.0, 440.0, 588.0, 580.0, 540.0, 690.0, 470.0, 810.0, 520.0, 930.0, 540.0, 1010.0, 460.0, 1002.0, 350.0, 1000.0, 262.0, 990.0, 180.0]
+            _ => [1000.0, 190.0, 1000.0, 262.0, 1040.0, 330.0, 1118.0, 352.0, 1200.0, 356.0]
+        }
+    } else if m == 1 {
+        match e {
+            0 => [-240.0, 100.0, -70.0, 110.0, 110.0, 130.0, 250.0, 210.0, 390.0, 170.0, 500.0, 110.0, 620.0, 170.0, 640.0, 290.0, 640.0, 340.0]
+            1 => [-240.0, 600.0, -70.0, 580.0, 90.0, 560.0, 180.0, 450.0, 310.0, 410.0, 420.0, 490.0, 530.0, 560.0, 630.0, 470.0, 645.0, 380.0, 640.0, 290.0, 640.0, 230.0]
+            2 => [600.0, 180.0, 640.0, 290.0, 730.0, 350.0, 840.0, 270.0, 860.0, 150.0, 980.0, 110.0, 1090.0, 170.0, 1130.0, 300.0, 1140.0, 420.0]
+            _ => [590.0, 380.0, 640.0, 290.0, 720.0, 400.0, 760.0, 520.0, 890.0, 570.0, 1000.0, 510.0, 1040.0, 400.0, 1130.0, 300.0, 1200.0, 240.0]
+        }
+    } else {
+        match e {
+            0 => [100.0, -240.0, 120.0, -70.0, 130.0, 90.0, 230.0, 190.0, 370.0, 180.0, 450.0, 90.0, 580.0, 90.0, 650.0, 190.0, 640.0, 300.0]
+            1 => [-240.0, 480.0, -70.0, 470.0, 80.0, 430.0, 200.0, 350.0, 330.0, 370.0, 360.0, 490.0, 470.0, 575.0, 600.0, 540.0, 660.0, 450.0, 690.0, 372.0, 700.0, 300.0]
+            2 => [1100.0, -240.0, 1090.0, -70.0, 1080.0, 80.0, 1000.0, 170.0, 1030.0, 290.0, 1120.0, 370.0, 1110.0, 490.0, 990.0, 560.0, 870.0, 520.0, 810.0, 420.0, 722.0, 350.0, 640.0, 300.0]
+            3 => [690.0, 120.0, 650.0, 190.0, 560.0, 240.0, 470.0, 280.0, 490.0, 372.0, 590.0, 372.0, 684.0, 340.0, 760.0, 320.0]
+            _ => [600.0, 480.0, 620.0, 400.0, 700.0, 460.0, 760.0, 560.0]
+        }
+    }
+}
+
+fn catmull(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
+    let t2 = t * t
+    let t3 = t2 * t
+    0.5 * (2.0 * b + (c - a) * t + (2.0 * a - 5.0 * b + 4.0 * c - d) * t2 + (3.0 * b - a - 3.0 * c + d) * t3)
+}
+
+/// `starts` and `ends` are the pulse distances at both ends, so branches meet in step.
+fn Map.add(mut m: Map, pts: [f32], r0: f32, r1: f32, a: i32, b: i32, entry: bool, starts: f32, ends: f32) {
+    let first = m.nodes.len()
+    let n = pts.len() / 2
+    let fine: Vec<P> = []
+    for i in 1..n - 2 {
+        for k in 0..60u64 {
+            let t = k.to_f32() / 60.0
+            fine.push(P {
+                x: catmull(pts[i * 2 - 2], pts[i * 2], pts[i * 2 + 2], pts[i * 2 + 4], t),
+                y: catmull(pts[i * 2 - 1], pts[i * 2 + 1], pts[i * 2 + 3], pts[i * 2 + 5], t),
+            })
+        }
+    }
+    fine.push(P { x: pts[n * 2 - 4], y: pts[n * 2 - 3] })
+    let total: f32 = 0.0
+    for i in 1..fine.len() { total += std.f32.hypot(fine[i].x - fine[i - 1].x, fine[i].y - fine[i - 1].y) }
+    let count = (total / STEP).to_u64() + 1
+    let gap = total / (count - 1).to_f32()
+    let walked: f32 = 0.0
+    let at: u64 = 1
+    for i in 0..count {
+        let want = gap * i.to_f32()
+        while at + 1 < fine.len() {
+            let d = std.f32.hypot(fine[at].x - fine[at - 1].x, fine[at].y - fine[at - 1].y)
+            if walked + d >= want { break }
+            walked += d
+            at += 1
+        }
+        let d = std.f32.hypot(fine[at].x - fine[at - 1].x, fine[at].y - fine[at - 1].y).max(0.001)
+        let u = ((want - walked) / d).clamp(0.0, 1.0)
+        let f = i.to_f32() / (count - 1).to_f32()
+        m.nodes.push(Node {
+            x: fine[at - 1].x + (fine[at].x - fine[at - 1].x) * u, y: fine[at - 1].y + (fine[at].y - fine[at - 1].y) * u,
+            nx: 0.0, ny: 0.0, r: r0 + (r1 - r0) * f, arc: (starts + (ends - starts) * f) / PULSE, left: 0.0,
+        })
+    }
+    for i in 0..count {
+        let p = m.nodes[first + (if i > 0 { i - 1 } else { 0 })]
+        let q = m.nodes[first + std.num.min(i + 1, count - 1)]
+        let tx = q.x - p.x
+        let ty = q.y - p.y
+        let l = std.f32.hypot(tx, ty).max(0.001)
+        m.nodes[first + i].nx = -ty / l
+        m.nodes[first + i].ny = tx / l
+    }
+    if entry { m.entries.push(m.edges.len()) }
+    m.edges.push(Edge { first, count, a, b, len: total, entry })
+}
+
+fn skin(which: u64) -> Skin {
+    if which == 0 {
+        Skin { deep: bloodstream.ink.rgb(0.030, 0.006, 0.012), flesh: bloodstream.ink.rgb(0.150, 0.030, 0.036), warm: bloodstream.ink.rgb(0.42, 0.060, 0.045), wall: bloodstream.ink.rgb(0.95, 0.30, 0.25), plasma: bloodstream.ink.rgb(0.150, 0.012, 0.020), vein: bloodstream.ink.rgb(0.42, 0.05, 0.06), scale: 1.0 }
+    } else if which == 1 {
+        Skin { deep: bloodstream.ink.rgb(0.020, 0.008, 0.026), flesh: bloodstream.ink.rgb(0.120, 0.036, 0.085), warm: bloodstream.ink.rgb(0.34, 0.060, 0.120), wall: bloodstream.ink.rgb(0.92, 0.36, 0.44), plasma: bloodstream.ink.rgb(0.120, 0.010, 0.036), vein: bloodstream.ink.rgb(0.30, 0.06, 0.20), scale: 1.7 }
+    } else {
+        Skin { deep: bloodstream.ink.rgb(0.036, 0.006, 0.004), flesh: bloodstream.ink.rgb(0.200, 0.030, 0.014), warm: bloodstream.ink.rgb(0.52, 0.090, 0.030), wall: bloodstream.ink.rgb(1.05, 0.40, 0.22), plasma: bloodstream.ink.rgb(0.170, 0.014, 0.010), vein: bloodstream.ink.rgb(0.52, 0.10, 0.03), scale: 0.8 }
+    }
+}
+
+pub fn Map.new(which: u64) -> Map {
+    let m = Map { nodes: [], edges: [], entries: [], heart: P { x: 1150.0, y: 354.0 }, skin: skin(which), long: 0.0 }
+    if which == 0 {
+        m.add(vessel(0, 0), 40.0, 44.0, 1, 2, true, 0.0, 620.0)
+        m.add(vessel(0, 1), 33.0, 33.0, 3, -1, false, 620.0, 1700.0)
+        m.add(vessel(0, 2), 33.0, 33.0, 3, -1, false, 620.0, 1700.0)
+        m.add(vessel(0, 3), 40.0, 40.0, -1, -1, false, 1700.0, 1850.0)
+    } else if which == 1 {
+        m.heart = P { x: 1150.0, y: 352.0 }
+        m.add(vessel(1, 0), 36.0, 38.0, 2, 3, true, 0.0, 900.0)
+        m.add(vessel(1, 1), 36.0, 38.0, 2, 3, true, 0.0, 900.0)
+        m.add(vessel(1, 2), 34.0, 38.0, -1, -1, false, 900.0, 1680.0)
+        m.add(vessel(1, 3), 34.0, 38.0, -1, -1, false, 900.0, 1680.0)
+    } else {
+        m.heart = P { x: 700.0, y: 330.0 }
+        m.add(vessel(2, 0), 36.0, 36.0, 3, -1, true, 0.0, 860.0)
+        m.add(vessel(2, 1), 36.0, 36.0, -1, -1, true, 0.0, 1180.0)
+        m.add(vessel(2, 2), 36.0, 36.0, -1, -1, true, 0.0, 1180.0)
+        m.add(vessel(2, 3), 32.0, 34.0, -1, -1, false, 860.0, 1180.0)
+    }
+    // Distance left to the heart, worked back from the ends.
+    for _ in 0..m.edges.len() {
+        for i in 0..m.edges.len() {
+            let e = m.edges[i]
+            let rest: f32 = 0.0
+            if e.a >= 0 { rest = m.nodes[m.edges[e.a.to_u64()].first].left }
+            if e.b >= 0 { rest = (rest + m.nodes[m.edges[e.b.to_u64()].first].left) * 0.5 }
+            for k in 0..e.count { m.nodes[e.first + k].left = rest + e.len * (1.0 - k.to_f32() / (e.count - 1).to_f32()) }
+        }
+    }
+    for n in m.nodes { m.long = m.long.max(n.left) }
+    m
+}
+
+/// A place in the stream: `s` units along vessel `e`.
+pub fn Map.at(m: Map, e: u64, s: f32) -> Node {
+    let g = m.edges[e]
+    let f = (s / g.len).clamp(0.0, 1.0) * (g.count - 1).to_f32()
+    let i = std.num.min(f.to_u64(), g.count - 2)
+    let t = f - i.to_f32()
+    let a = m.nodes[g.first + i]
+    let b = m.nodes[g.first + i + 1]
+    Node { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t, nx: a.nx + (b.nx - a.nx) * t, ny: a.ny + (b.ny - a.ny) * t, r: a.r + (b.r - a.r) * t, arc: a.arc + (b.arc - a.arc) * t, left: a.left + (b.left - a.left) * t }
+}
+
+/// Distance from a point to the nearest vessel wall: negative inside the blood.
+pub fn Map.wall(m: Map, x: f32, y: f32) -> f32 {
+    let best: f32 = 1.0e9
+    for n in m.nodes { best = best.min(std.f32.hypot(n.x - x, n.y - y) - n.r) }
+    best
+}
+
+/// The nearest spot in the stream: vessel, distance along it, and how far away it is.
+pub fn Map.near(m: Map, x: f32, y: f32) -> (u64, f32, f32) {
+    let best: f32 = 1.0e9
+    let e: u64 = 0
+    let s: f32 = 0.0
+    for i in 0..m.edges.len() {
+        let g = m.edges[i]
+        for k in 0..g.count {
+            let n = m.nodes[g.first + k]
+            let d = std.f32.hypot(n.x - x, n.y - y)
+            if d < best { best = d; e = i; s = g.len * k.to_f32() / (g.count - 1).to_f32() }
+        }
+    }
+    (e, s, best)
+}
+
+// ---- the still picture -------------------------------------------------------------------------
+
+@overflow(wrap)
+fn hash(x: i32, y: i32) -> f32 {
+    let n: u32 = x.to_u32() * 374761393 + y.to_u32() * 668265263
+    n = (n ^ (n >> 13)) * 1274126177
+    n = n ^ (n >> 16)
+    (n & 65535).to_f32() / 65535.0
+}
+pub fn noise(x: f32, y: f32) -> f32 {
+    let fx = x.floor()
+    let fy = y.floor()
+    let ix = fx.to_i32()
+    let iy = fy.to_i32()
+    let tx = x - fx
+    let ty = y - fy
+    let sx = tx * tx * (3.0 - 2.0 * tx)
+    let sy = ty * ty * (3.0 - 2.0 * ty)
+    let p = hash(ix, iy)
+    let q = hash(ix, iy + 1)
+    let a = p + (hash(ix + 1, iy) - p) * sx
+    let b = q + (hash(ix + 1, iy + 1) - q) * sx
+    a + (b - a) * sy
+}
+fn cloud(x: f32, y: f32) -> f32 {
+    noise(x, y) * 0.52 + noise(x * 2.1 + 7.0, y * 2.1 + 3.0) * 0.27 + noise(x * 4.3 + 1.0, y * 4.3 + 9.0) * 0.14 + noise(x * 8.9, y * 8.9) * 0.07
+}
+/// Distance to the nearest and second nearest cell centre: tissue built from cells.
+fn cells(x: f32, y: f32) -> (f32, f32) {
+    let ix = x.floor().to_i32()
+    let iy = y.floor().to_i32()
+    let a: f32 = 9.0
+    let b: f32 = 9.0
+    for j in -1..=1i32 {
+        for i in -1..=1i32 {
+            let cx = (ix + i).to_f32() + hash(ix + i, iy + j) * 0.9
+            let cy = (iy + j).to_f32() + hash(ix + i + 91, iy + j - 37) * 0.9
+            let d = std.f32.hypot(cx - x, cy - y)
+            if d < a { b = a; a = d } else if d < b { b = d }
+        }
+    }
+    (a, b)
+}
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Distance to the vessels and the pulse position there. Pieces of one vessel join exactly;
+/// different vessels melt together where they meet.
+fn reach(tubes: [Tube], x: f32, y: f32) -> (f32, f32) {
+    let d: f32 = 1.0e6
+    let own: f32 = 1.0e6
+    let near: f32 = 1.0e6
+    let arc: f32 = 0.0
+    let edge: u64 = 999
+    for t in tubes {
+        if t.edge != edge { d = melt(d, own); own = 1.0e6; edge = t.edge }
+        let ex = t.x1 - t.x0
+        let ey = t.y1 - t.y0
+        let u = (((x - t.x0) * ex + (y - t.y0) * ey) / (ex * ex + ey * ey).max(0.001)).clamp(0.0, 1.0)
+        let qx = x - t.x0 - ex * u
+        let qy = y - t.y0 - ey * u
+        let e = (qx * qx + qy * qy).sqrt() - (t.r0 + (t.r1 - t.r0) * u)
+        own = own.min(e)
+        if e < near { near = e; arc = t.a0 + (t.a1 - t.a0) * u }
+    }
+    (melt(d, own), arc)
+}
+fn melt(a: f32, b: f32) -> f32 {
+    let h = (20.0 - (a - b).abs()).max(0.0) / 20.0
+    a.min(b) - h * h * 5.0
+}
+
+/// Keeps only the tubes that can matter within `r` of a point.
+fn gather(tubes: [Tube], x: f32, y: f32, r: f32, mut out: Vec<Tube>) {
+    out.clear()
+    let far: Vec<f32> = []
+    let best: f32 = 1.0e6
+    for t in tubes {
+        let ex = t.x1 - t.x0
+        let ey = t.y1 - t.y0
+        let u = (((x - t.x0) * ex + (y - t.y0) * ey) / (ex * ex + ey * ey).max(0.001)).clamp(0.0, 1.0)
+        let d = std.f32.hypot(x - t.x0 - ex * u, y - t.y0 - ey * u) - (t.r0 + (t.r1 - t.r0) * u)
+        best = best.min(d)
+        far.push(d)
+    }
+    for i in 0..tubes.len() { if far[i] < best + r * 2.0 + 22.0 { out.push(tubes[i]) } }
+}
+
+fn bake_row(tubes: [Tube], s: Skin, w: u64, scale: f32, ix: u64, mut out: [f32]) {
+    let y = (ix.to_f32() + 0.5) / scale
+    let px = 1.0 / scale
+    let down = Vec.filled<f32>(w, 0.0)
+    // Only tubes near this row matter; the rest of the picture is far tissue.
+    let local: Vec<Tube> = []
+    for t in tubes { if t.y0.min(t.y1) - 170.0 < y && t.y0.max(t.y1) + 170.0 > y { local.push(t) } }
+    let close: Vec<Tube> = []
+    let prev: f32 = 0.0
+    for x in 0..w {
+        if x % 48 == 0 {
+            gather(local, (x + 24).to_f32() * px, y, 26.0 * px, mut close)
+            for i in x..std.num.min(x + 48, w) { let (d, _) = reach(close, (i.to_f32() + 0.5) * px, y + px); down[i] = d }
+            let (d, _) = reach(close, (x.to_f32() - 0.5) * px, y)
+            prev = d
+        }
+        let fx = (x.to_f32() + 0.5) * px
+        let (d, arc) = reach(close, fx, y)
+        let gx = (d - prev) * scale
+        let gy = (down[x] - d) * scale
+        prev = d
+        // The light sits up and to the left.
+        let lit = -(gx * 0.55 + gy * 0.83)
+        let k = s.scale
+        let wx = fx + (noise(fx * 0.012, y * 0.012) - 0.5) * 70.0
+        let wy = y + (noise(fx * 0.012 + 40.0, y * 0.012) - 0.5) * 70.0
+        let c = cloud(wx * 0.011, wy * 0.011)
+        let fibre = noise((wx + wy * 0.6) * 0.009, (wy - wx * 0.6) * 0.085)
+        let (a, b) = cells(wx * 0.030 * k, wy * 0.030 * k)
+        let seam = 1.0 - smooth(0.02, 0.22, b - a)
+        let near = (-(d.max(0.0)) / 54.0).exp()
+        let r1 = 1.0 - (2.0 * noise(wx * 0.021 + 11.0, wy * 0.021) - 1.0).abs()
+        let r2 = 1.0 - (2.0 * noise(wx * 0.047 + 5.0, wy * 0.047 + 8.0) - 1.0).abs()
+        let webs = smooth(0.90, 0.995, r1) * 0.42 + smooth(0.92, 0.995, r2) * 0.20
+        let lum = 0.30 + c * 0.75 + (fibre - 0.5) * 0.26 - a * 0.16
+        let tissue = s.deep.mix(s.flesh, (lum * (0.42 + near * 0.80)).clamp(0.0, 1.4))
+        let r = tissue.r * (1.0 - seam * 0.20) + s.vein.r * webs * (0.12 + near * 0.5) + s.warm.r * near * near * 0.46 * (0.7 + c * 0.6)
+        let g = tissue.g * (1.0 - seam * 0.24) + s.vein.g * webs * (0.12 + near * 0.5) + s.warm.g * near * near * 0.46 * (0.7 + c * 0.6)
+        let bl = tissue.b * (1.0 - seam * 0.24) + s.vein.b * webs * (0.12 + near * 0.5) + s.warm.b * near * near * 0.46 * (0.7 + c * 0.6)
+        // A soft shadow under the raised wall.
+        let drop = 1.0 - 0.50 * (1.0 - smooth(0.0, 26.0, d - 5.0)) * smooth(-0.6, 0.9, -lit)
+        r *= drop
+        g *= drop
+        bl *= drop
+        let depth = (-d / 26.0).clamp(0.0, 1.0)
+        let inner = 0.45 + depth * 0.8 + (cloud(fx * 0.03, y * 0.03) - 0.5) * 0.35
+        let inside = smooth(1.0, -2.0, d + 1.0)
+        r += (s.plasma.r * inner - r) * inside
+        g += (s.plasma.g * inner - g) * inside
+        bl += (s.plasma.b * inner - bl) * inside
+        // The wall itself: a rounded ridge, lit on one side.
+        let ridge = (1.0 - (d - 1.5).abs() / 6.0).clamp(0.0, 1.0)
+        let ring = ridge.sqrt() * smooth(0.0, 0.25, ridge)
+        let across = ((d - 1.5) / 6.0).clamp(-1.0, 1.0)
+        let shine = (0.36 + lit * across * 0.62 + ridge * 0.10).max(0.05) * (0.85 + (c - 0.5) * 0.5)
+        r += (s.wall.r * shine - r) * ring
+        g += (s.wall.g * shine - g) * ring
+        bl += (s.wall.b * shine - bl) * ring
+        let spec = smooth(0.70, 1.0, lit * across) * ridge
+        out[x] = r + spec * 0.55
+        out[w + x] = g + spec * 0.42
+        out[w * 2 + x] = bl + spec * 0.38
+        out[w * 3 + x] = smooth(2.0, -14.0, d) * 0.85 + (-(d.max(0.0)) / 30.0).exp() * 0.20
+        out[w * 4 + x] = arc
+        let cover = smooth(6.0, -1.0, d)
+        out[w * 5 + x] = 1.0 - cover * (1.0 - smooth(-1.0, -22.0, d) * 0.62 - 0.38) * 0.92
+        // Wet highlight along the lit shoulder of the tube.
+        let gleam = smooth(4.0, 9.0, -d) * smooth(17.0, 11.0, -d) * smooth(0.25, 0.95, -lit)
+        let broken = smooth(0.32, 0.62, noise(fx * 0.035, y * 0.035))
+        out[w * 6 + x] = gleam * (0.06 + 0.13 * broken) + smooth(8.0, 22.0, -d) * 0.004
+    }
+}
+
+fn bake_all(mut base: [f32], tubes: [Tube], s: Skin, w: u64, scale: f32) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut base, w * bloodstream.ink.PLANES) { ix, mut out => bake_row(tubes, s, w, scale, ix, mut out) }
+}
+
+/// Paints tissue and vessels into the canvas; done once when a level opens.
+pub fn Map.bake(m: Map, mut c: bloodstream.ink.Canvas) needs { std.tasks.Tasks } {
+    let tubes: Vec<Tube> = []
+    for at in 0..m.edges.len() {
+        let e = m.edges[at]
+        let i: u64 = 0
+        while i + 1 < e.count {
+            let j = std.num.min(i + 1, e.count - 1)
+            let p = m.nodes[e.first + i]
+            let q = m.nodes[e.first + j]
+            tubes.push(Tube { x0: p.x, y0: p.y, r0: p.r, x1: q.x, y1: q.y, r1: q.r, a0: p.arc, a1: q.arc, edge: at })
+            i = j
+        }
+    }
+    bake_all(mut c.base, tubes, m.skin, c.w, c.scale)
+}

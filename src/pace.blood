@@ -1,0 +1,18 @@
+/// Even steps on any screen. Frame times wobble a little; motion should not. This learns the
+/// screen's own rhythm (60, 75, 120 Hz, anything) and steps by it, while never drifting from real time.
+namespace bloodstream.pace
+
+pub struct Pace { rhythm: f32 = 0.0166667, owed: f32 = 0.0 }
+
+pub fn Pace.step(mut p: Pace, real: f32) -> f32 {
+    let beats = (real / p.rhythm).round().clamp(1.0, 4.0)
+    let dt = real
+    if (real - p.rhythm * beats).abs() < p.rhythm * 0.30 {
+        p.rhythm += (real / beats - p.rhythm) * 0.02
+        dt = p.rhythm * beats
+    } else { p.rhythm = (p.rhythm + (real - p.rhythm) * 0.10).clamp(0.003, 0.034) }
+    p.owed += real - dt
+    let fix = p.owed * 0.03
+    p.owed -= fix
+    (dt + fix).max(0.0005)
+}
