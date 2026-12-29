@@ -16,6 +16,7 @@ const RING: u32 = 5
 const GON: u32 = 6
 const GLASS: u32 = 7
 const WASH: u32 = 8
+const ART: u32 = 9
 
 @derive(Copy) pub struct Rgb { r: f32, g: f32, b: f32 }
 pub fn rgb(r: f32, g: f32, b: f32) -> Rgb { Rgb { r, g, b } }
@@ -46,6 +47,8 @@ pub fn limb(x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32) -> Part { Part
 /// Whole-picture mood for one frame.
 @derive(Copy) pub struct Mood {
     beat: f32 = 0.0,
+    breath: f32 = 0.0,
+    pose: bloodstream.heart.Pose = bloodstream.heart.Pose {},
     surge: f32 = 1.0,
     glow: Rgb = Rgb { r: 0.55, g: 0.06, b: 0.05 },
     gloss: Rgb = Rgb { r: 1.0, g: 0.62, b: 0.55 },
@@ -66,12 +69,18 @@ pub struct Canvas {
     px: Vec<f32>,
     out: Vec<u32>,
     base: Vec<f32>,
+    lean: Vec<f32>,
     qw: u64, qh: u64,
     quarter: Vec<f32>, tall: Vec<f32>, haze: Vec<f32>,
     ew: u64, eh: u64,
     eighth: Vec<f32>, etall: Vec<f32>, far: Vec<f32>,
     dx: f32, dy: f32, ox: i64, oy: i64,
     mood: Mood,
+    /// The heart at the moments of `heart.MOMENTS`; empty where not made yet.
+    arts: Vec<bloodstream.heart.Art>,
+    forge: bloodstream.heart.Forge,
+    made: u64,
+    drag: bloodstream.heart.Drag,
 }
 
 /// `w` must divide by 32 and `h` by 72 so strips and glow buffers line up.
@@ -83,10 +92,10 @@ pub fn Canvas.new(w: u64, h: u64) -> Canvas requires w % 32 == 0 && h % 72 == 0 
     Canvas {
         w, h, scale: w.to_f32() / WIDE, strip: 24,
         cmds: Vec.with_capacity(9000), parts: Vec.with_capacity(4000), ripples: [],
-        px: Vec.filled<f32>(w * h * 3, 0.0), out: Vec.filled<u32>(w * h, 0xFF00_0000u32), base: Vec.filled<f32>(w * h * PLANES, 0.0),
+        px: Vec.filled<f32>(w * h * 3, 0.0), out: Vec.filled<u32>(w * h, 0xFF00_0000u32), base: Vec.filled<f32>(w * h * PLANES, 0.0), lean: Vec.filled<f32>(w / 8 * h * 4, 0.0),
         qw, qh, quarter: Vec.filled<f32>(qw * qh * 3, 0.0), tall: Vec.filled<f32>(qw * qh * 3, 0.0), haze: Vec.filled<f32>(qw * qh * 3, 0.0),
         ew, eh, eighth: Vec.filled<f32>(ew * eh * 3, 0.0), etall: Vec.filled<f32>(ew * eh * 3, 0.0), far: Vec.filled<f32>(ew * eh * 3, 0.0),
-        dx: 0.0, dy: 0.0, ox: 0, oy: 0, mood: Mood {},
+        dx: 0.0, dy: 0.0, ox: 0, oy: 0, mood: Mood {}, arts: [], forge: bloodstream.heart.Forge.none(), made: 0, drag: bloodstream.heart.Drag.none(),
     }
 }
 
@@ -195,6 +204,25 @@ pub fn Canvas.glass(mut c: Canvas) {
     c.push(Cmd { kind: GLASS, c: c.mood.gloss }, 0.0, 0.0, c.w.to_f32(), c.h.to_f32())
 }
 /// Covers the picture with a colour.
+/// The sculpted heart with its middle at (x, y), `r` units to its own unit. `pale` drains its
+/// colour, `ink` multiplies it and `glow` lights it from within.
+pub fn Canvas.heart(mut c: Canvas, x: f32, y: f32, r: f32, pose: bloodstream.heart.Pose, pale: f32, ink: Rgb, glow: Rgb) {
+    if c.arts.is_empty() { return }
+    let s = c.scale
+    c.mood.pose = pose
+    let k = Cmd { kind: ART, x0: (x + c.dx) * s, y0: (y + c.dy) * s, r0: r * s, c: ink, d: glow, a: pale }
+    c.push(k, k.x0 - bloodstream.heart.LEFT * k.r0, k.y0 - bloodstream.heart.TOP * k.r0, k.x0 + bloodstream.heart.RIGHT * k.r0, k.y0 + bloodstream.heart.BOTTOM * k.r0)
+}
+
+/// Makes the next picture of the beating heart; false when all are there.
+pub fn Canvas.forge_next(mut c: Canvas) -> bool needs { std.tasks.Tasks } {
+    if c.made >= c.arts.len() { return false }
+    let i = bloodstream.heart.ORDER[c.made]
+    c.arts[i] = c.forge.cast(c.base, c.w, bloodstream.heart.shape(bloodstream.heart.MOMENTS[i]))
+    c.made += 1
+    true
+}
+
 pub fn Canvas.wash(mut c: Canvas, ink: Rgb, a: f32) {
     if a <= 0.002 { return }
     c.push(Cmd { kind: WASH, c: ink, a: a.min(1.0) }, 0.0, 0.0, c.w.to_f32(), c.h.to_f32())
@@ -231,20 +259,113 @@ const STEPS: [f32; 8] = [0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5]
 
 fn shifted(v: u64, by: i64, top: u64) -> u64 { std.num.min(std.num.max(v.to_i64() - by, 0).to_u64(), top) }
 
-fn lay_base(base: [f32], mood: Mood, y: u64, w: u64, ox: i64, mut out: [f32], row: u64) {
+/// How much wider the vein is than at rest, in units: `arc` beats of travel away from the heart.
+///
+/// Scans show the lung veins widest at the end of the squeeze and narrowest while the atria
+/// contract, and the veins of the neck narrowing with every breath in. Both fade with distance.
+pub fn swell(mood: Mood, arc: f32) -> f32 {
+    let v = mood.beat - arc
+    let f = v - v.floor()
+    let up = (f / 0.36).min(1.0)
+    let off = ((f - 0.36) / 0.56).clamp(0.0, 1.0)
+    let wave = up * up * (3.0 - 2.0 * up) - off * off * (3.0 - 2.0 * off)
+    (wave * 6.2 - 2.4) * mood.surge / (1.0 + arc * 0.75) - mood.breath * 1.8
+}
+
+/// Reads eight pixels of a plane from between the rows and columns.
+@inline fn between(base: [f32], at: u64, down: u64, c: [f32; 4]) -> simd<f32, 8> {
+    std.simd.f32x8.load_slice(base, at) * sp(c[0]) + std.simd.f32x8.load_slice(base, at + 1) * sp(c[1])
+        + std.simd.f32x8.load_slice(base, at + down) * sp(c[2]) + std.simd.f32x8.load_slice(base, at + down + 1) * sp(c[3])
+}
+
+/// A step between two blocks of eight pixels that would show, in pixels.
+const NOTCH: f32 = 0.60
+
+/// The row a place is in, and the shares of the four pixels around it.
+@inline fn spread(x: f32, y: f32, w: u64) -> (u64, [f32; 4]) {
+    let ix = x.to_u64()
+    let iy = y.to_u64()
+    let u = x - ix.to_f32()
+    let v = y - iy.to_f32()
+    (iy * w * PLANES + ix, [(1.0 - u) * (1.0 - v), u * (1.0 - v), (1.0 - u) * v, u * v])
+}
+
+/// Where eight pixels at (x, y) come from now that the walls have moved, and how much further or
+/// less far the next eight have moved. Nothing when nothing moves there.
+@inline fn drift(lean: [f32], wide: [f32], drag: bloodstream.heart.Drag, mood: Mood, scale: f32, x: u64, y: u64, w: u64, h: u64) -> Option<(f32, f32, f32, f32)> {
+    let n = w / 8
+    let at = y * n * 4 + x / 8
+    let gx = lean[at]
+    let gy = lean[at + n]
+    // The beating heart drags at everything around it.
+    let (dx, dy, k) = drag.at(mood.pose, x / 8, y.to_f32() + 0.5)
+    let tx = dx * k
+    let ty = dy * k
+    let hx: f32 = 0.0
+    let hy: f32 = 0.0
+    if k > 0.0 { let (ex, ey, l) = drag.at(mood.pose, x / 8 + 1, y.to_f32() + 0.5); hx = ex * l - tx; hy = ey * l - ty }
+    if gx == 0.0 && gy == 0.0 && tx == 0.0 && ty == 0.0 { return .None }
+    let push: f32 = 0.0
+    if gx != 0.0 || gy != 0.0 {
+        // How wide the veins are now was worked out once for this frame, for every bit of distance.
+        let f = (lean[at + n * 2] * 16.0).clamp(0.0, 126.0)
+        let i = f.to_u64()
+        push = (wide[i] + (wide[i + 1] - wide[i]) * (f - i.to_f32())) * scale
+        // The same where a wall turns.
+        if x + 16 <= w { hx += (lean[at + 1] - gx) * push; hy += (lean[at + n + 1] - gy) * push }
+    }
+    let fx = (x.to_f32() - gx * push - tx).clamp(0.0, (w - 9).to_f32())
+    let fy = (y.to_f32() - gy * push - ty).clamp(0.0, (h - 2).to_f32())
+    .Some((fx, fy, hx, hy))
+}
+
+fn lay_base(base: [f32], lean: [f32], wide: [f32], drag: bloodstream.heart.Drag, mood: Mood, scale: f32, y: u64, w: u64, h: u64, ox: i64, mut out: [f32], row: u64) {
     let from = y * w * PLANES
     let beat = sp(mood.beat)
     let one = sp(1.0)
+    let down = w * PLANES
     for i in 0..w / 8 {
         let to = i * 8
         let x = shifted(to, ox, w - 8)
-        let mask = std.simd.f32x8.load_slice(base, from + w * 3 + x)
         let v = beat - std.simd.f32x8.load_slice(base, from + w * 4 + x)
         // A crest that rises quickly and trails away, once per heartbeat.
         let x01 = v - floor8(v)
         let f2 = (one - x01) * (one - x01)
         let rise = (x01 * sp(6.0)).min(one)
-        let wave = f2 * f2 * rise * rise * mask * sp(mood.surge)
+        let crest = f2 * f2 * rise * rise * sp(mood.surge)
+        if drift(lean, wide, drag, mood, scale, x, y, w, h) is .Some((fx, fy, hx, hy)) {
+            // Where the movement changes quickly every pixel gets its own place, so no step shows.
+            if hx.abs() + hy.abs() > NOTCH {
+                let glow = crest.to_array()
+                for p in 0..8u64 {
+                    let t = p.to_f32() * 0.125
+                    let px = (fx + p.to_f32() - hx * t).clamp(0.0, (w - 2).to_f32())
+                    let py = (fy - hy * t).clamp(0.0, (h - 2).to_f32())
+                    let (at, c) = spread(px, py, w)
+                    // The four pixels around it, for red, green, blue and glow in turn.
+                    let up = base[at..at + w * 3 + 2]
+                    let low = base[at + down..at + down + w * 3 + 2]
+                    let wave = glow[p] * (up[w * 3] * c[0] + up[w * 3 + 1] * c[1] + low[w * 3] * c[2] + low[w * 3 + 1] * c[3])
+                    let lum = 1.0 + wave * 0.55
+                    out[row + to + p] = (up[0] * c[0] + up[1] * c[1] + low[0] * c[2] + low[1] * c[3]) * lum + wave * mood.glow.r
+                    out[row + w + to + p] = (up[w] * c[0] + up[w + 1] * c[1] + low[w] * c[2] + low[w + 1] * c[3]) * lum + wave * mood.glow.g
+                    out[row + w * 2 + to + p] = (up[w * 2] * c[0] + up[w * 2 + 1] * c[1] + low[w * 2] * c[2] + low[w * 2 + 1] * c[3]) * lum + wave * mood.glow.b
+                }
+                continue
+            }
+            let (at, c) = spread(fx, fy, w)
+            let wave = crest * between(base, at + w * 3, down, c)
+            let lum = one + wave * sp(0.55)
+            (between(base, at, down, c) * lum + wave * sp(mood.glow.r)).store_slice(mut out, row + to)
+            (between(base, at + w, down, c) * lum + wave * sp(mood.glow.g)).store_slice(mut out, row + w + to)
+            (between(base, at + w * 2, down, c) * lum + wave * sp(mood.glow.b)).store_slice(mut out, row + w * 2 + to)
+            continue
+        }
+        if lean[y * (w / 8) * 4 + (w / 8) * 3 + x / 8] == 0.0 {
+            for c in 0..3u64 { std.simd.f32x8.load_slice(base, from + w * c + x).store_slice(mut out, row + w * c + to) }
+            continue
+        }
+        let wave = crest * std.simd.f32x8.load_slice(base, from + w * 3 + x)
         let lum = one + wave * sp(0.55)
         (std.simd.f32x8.load_slice(base, from + x) * lum + wave * sp(mood.glow.r)).store_slice(mut out, row + to)
         (std.simd.f32x8.load_slice(base, from + w + x) * lum + wave * sp(mood.glow.g)).store_slice(mut out, row + w + to)
@@ -252,13 +373,37 @@ fn lay_base(base: [f32], mood: Mood, y: u64, w: u64, ox: i64, mut out: [f32], ro
     }
 }
 
-fn lay_glass(base: [f32], k: Cmd, y: u64, w: u64, ox: i64, mut out: [f32], row: u64) {
+fn lay_glass(base: [f32], lean: [f32], wide: [f32], drag: bloodstream.heart.Drag, mood: Mood, scale: f32, k: Cmd, y: u64, w: u64, h: u64, ox: i64, mut out: [f32], row: u64) {
     let from = y * w * PLANES
+    let down = w * PLANES
     for i in 0..w / 8 {
         let to = i * 8
         let x = shifted(to, ox, w - 8)
+        // Only blood behind a wall shines.
+        if lean[y * (w / 8) * 4 + (w / 8) * 3 + x / 8] < 1.5 { continue }
         let shade = std.simd.f32x8.load_slice(base, from + w * 5 + x)
         let gloss = std.simd.f32x8.load_slice(base, from + w * 6 + x)
+        if drift(lean, wide, drag, mood, scale, x, y, w, h) is .Some((fx, fy, hx, hy)) {
+            if hx.abs() + hy.abs() > NOTCH {
+                for p in 0..8u64 {
+                    let t = p.to_f32() * 0.125
+                    let px = (fx + p.to_f32() - hx * t).clamp(0.0, (w - 2).to_f32())
+                    let py = (fy - hy * t).clamp(0.0, (h - 2).to_f32())
+                    let (at, c) = spread(px, py, w)
+                    let up = base[at + w * 5..at + w * 6 + 2]
+                    let low = base[at + down + w * 5..at + down + w * 6 + 2]
+                    let dark = up[0] * c[0] + up[1] * c[1] + low[0] * c[2] + low[1] * c[3]
+                    let shine = up[w] * c[0] + up[w + 1] * c[1] + low[w] * c[2] + low[w + 1] * c[3]
+                    out[row + to + p] = out[row + to + p] * dark + shine * k.c.r
+                    out[row + w + to + p] = out[row + w + to + p] * dark + shine * k.c.g
+                    out[row + w * 2 + to + p] = out[row + w * 2 + to + p] * dark + shine * k.c.b
+                }
+                continue
+            }
+            let (at, c) = spread(fx, fy, w)
+            shade = between(base, at + w * 5, down, c)
+            gloss = between(base, at + w * 6, down, c)
+        }
         (std.simd.f32x8.load_slice(out, row + to) * shade + gloss * sp(k.c.r)).store_slice(mut out, row + to)
         (std.simd.f32x8.load_slice(out, row + w + to) * shade + gloss * sp(k.c.g)).store_slice(mut out, row + w + to)
         (std.simd.f32x8.load_slice(out, row + w * 2 + to) * shade + gloss * sp(k.c.b)).store_slice(mut out, row + w * 2 + to)
@@ -454,14 +599,103 @@ fn row_gon(k: Cmd, y: f32, w: u64, mut out: [f32], row: u64) {
     }
 }
 
+/// The sculpted heart, bent into the pose of this moment.
+/// Adds eight pixels of one picture of the heart, moved by (ax, ay) at the first and (bx, by) at the
+/// ninth pixel, times `share`.
+@inline fn tap(art: bloodstream.heart.Art, share: f32, x0: f32, up: f32, lead: f32, ax: f32, ay: f32, bx: f32, by: f32, mut sum: [f32; 32]) -> bool {
+    let mid = up - ay
+    if !(mid >= 0.0) || mid >= art.h.to_f32() { return false }
+    let line = mid.to_u64()
+    if x0 + 8.0 - ax.min(bx) < art.from[line] || x0 - ax.max(bx) > art.to[line] { return false }
+    let aw = art.w
+    let f = aw * 4
+    for i in 0..8u64 {
+        let f8 = i.to_f32()
+        // The bend is known at every eighth pixel and filled in between.
+        let u = f8 * 0.125 + lead
+        let sx = x0 + f8 - ax - (bx - ax) * u
+        let sy = up - ay - (by - ay) * u
+        if !(sx >= 0.0) || !(sy >= 0.0) || sx >= (aw - 1).to_f32() || sy >= (art.h - 1).to_f32() { continue }
+        let ix = sx.to_u64()
+        let iy = sy.to_u64()
+        let tx = sx - ix.to_f32()
+        let ty = sy - iy.to_f32()
+        let p = iy * f + ix
+        let q = p + f
+        let c00 = (1.0 - tx) * (1.0 - ty) * share
+        let c10 = tx * (1.0 - ty) * share
+        let c01 = (1.0 - tx) * ty * share
+        let c11 = tx * ty * share
+        for c in 0..4u64 {
+            let o = c * aw
+            sum[c * 8 + i] += art.px[p + o] * c00 + art.px[p + o + 1] * c10 + art.px[q + o] * c01 + art.px[q + o + 1] * c11
+        }
+    }
+    true
+}
+
+fn row_art(k: Cmd, arts: [bloodstream.heart.Art], pose: bloodstream.heart.Pose, drag: bloodstream.heart.Drag, ox: i64, oy: i64, y: f32, w: u64, mut out: [f32], row: u64) {
+    let (one, two, share) = bloodstream.heart.around_beat(arts, pose.at)
+    let both = share > 0.004
+    // What is left of the way from each of the two moments to this one.
+    let from = pose.less(arts[one].pose)
+    let on = pose.less(arts[two].pose)
+    let s = arts[one].s
+    // Art pixels and screen pixels are the same size, so only the place differs.
+    let left = bloodstream.heart.LEFT * s - k.x0 - 0.5
+    let up = y + bloodstream.heart.TOP * s - k.y0 - 0.5
+    let still = y - oy.to_f32()
+    let base = (std.num.max(k.left.to_i64() - ox, 0) / 8).to_u64()
+    let lead = (std.num.max(k.left.to_i64() - ox, 0) % 8).to_f32() * 0.125
+    let x = k.left
+    let n: u64 = 0
+    let (ax, ay, _) = drag.at(from, base, still)
+    let (cx, cy, _) = drag.at(on, base, still)
+    while x < k.right {
+        let (bx, by, _) = drag.at(from, base + n + 1, still)
+        let (dx, dy, _) = drag.at(on, base + n + 1, still)
+        let x0 = x.to_f32() + 0.5 + left
+        let sum: [f32; 32] = [0.0; 32]
+        let any = tap(arts[one], 1.0 - share, x0, up, lead, ax, ay, bx, by, mut sum)
+        if both && tap(arts[two], share, x0, up, lead, cx, cy, dx, dy, mut sum) { any = true }
+        if any {
+            let r = std.simd.f32x8.load_slice(sum, 0)
+            let g = std.simd.f32x8.load_slice(sum, 8)
+            let b = std.simd.f32x8.load_slice(sum, 16)
+            let a = std.simd.f32x8.load_slice(sum, 24)
+            // A failing heart loses its colour.
+            let grey = (r * sp(0.45) + g * sp(0.35) + b * sp(0.20)) * sp(k.a)
+            let rest = sp(1.0) - a
+            let keep = sp(1.0 - k.a)
+            let at = row + x
+            (std.simd.f32x8.load_slice(out, at) * rest + (r * keep + grey * sp(0.92)) * sp(k.c.r) + a * sp(k.d.r)).store_slice(mut out, at)
+            (std.simd.f32x8.load_slice(out, at + w) * rest + (g * keep + grey * sp(0.62)) * sp(k.c.g) + a * sp(k.d.g)).store_slice(mut out, at + w)
+            (std.simd.f32x8.load_slice(out, at + w * 2) * rest + (b * keep + grey * sp(0.78)) * sp(k.c.b) + a * sp(k.d.b)).store_slice(mut out, at + w * 2)
+        }
+        n += 1
+        x += 8
+        ax = bx
+        ay = by
+        cx = dx
+        cy = dy
+    }
+}
+
 fn row_wash(k: Cmd, w: u64, mut out: [f32], row: u64) {
     for i in 0..w / 8 { over(mut out, row + i * 8, w, sp(k.c.r), sp(k.c.g), sp(k.c.b), sp(k.a)) }
 }
 
-fn strip(cmds: [Cmd], parts: [Part], base: [f32], mood: Mood, ix: u64, rows: u64, w: u64, h: u64, ox: i64, oy: i64, mut out: [f32]) {
+fn strip(cmds: [Cmd], parts: [Part], arts: [bloodstream.heart.Art], base: [f32], lean: [f32], wide: [f32], drag: bloodstream.heart.Drag, mood: Mood, scale: f32, ix: u64, rows: u64, w: u64, h: u64, ox: i64, oy: i64, mut out: [f32]) {
     let first = ix * rows
     let n = out.len() / (w * 3)
-    for j in 0..n { lay_base(base, mood, shifted(first + j, oy, h - 1), w, ox, mut out, j * w * 3) }
+    for j in 0..n { lay_base(base, lean, wide, drag, mood, scale, shifted(first + j, oy, h - 1), w, h, ox, mut out, j * w * 3) }
+    lay_shapes(cmds, parts, arts, base, lean, wide, drag, mood, scale, ix, rows, w, h, ox, oy, mut out)
+}
+
+/// Everything drawn on top of the still picture, in order.
+fn lay_shapes(cmds: [Cmd], parts: [Part], arts: [bloodstream.heart.Art], base: [f32], lean: [f32], wide: [f32], drag: bloodstream.heart.Drag, mood: Mood, scale: f32, ix: u64, rows: u64, w: u64, h: u64, ox: i64, oy: i64, mut out: [f32]) {
+    let first = ix * rows
+    let n = out.len() / (w * 3)
     for k in cmds {
         if k.bottom <= first || k.top >= first + n { continue }
         for y in std.num.max(k.top, first)..std.num.min(k.bottom, first + n) {
@@ -475,7 +709,8 @@ fn strip(cmds: [Cmd], parts: [Part], base: [f32], mood: Mood, ix: u64, rows: u64
                 BOX => row_box(k, fy, w, mut out, row)
                 RING => row_ring(k, fy, w, mut out, row)
                 GON => row_gon(k, fy, w, mut out, row)
-                GLASS => lay_glass(base, k, shifted(y, oy, h - 1), w, ox, mut out, row)
+                ART => row_art(k, arts, mood.pose, drag, ox, oy, fy, w, mut out, row)
+                GLASS => lay_glass(base, lean, wide, drag, mood, scale, k, shifted(y, oy, h - 1), w, h, ox, mut out, row)
                 _ => row_wash(k, w, mut out, row)
             }
         }
@@ -650,8 +885,8 @@ fn finish(px: [f32], haze: [f32], far: [f32], c: Sizes, ripples: [Ripple], mood:
 
 @derive(Copy) struct Sizes { w: u64, h: u64, qw: u64, qh: u64, ew: u64, eh: u64 }
 
-fn paint(mut px: [f32], cmds: [Cmd], parts: [Part], base: [f32], mood: Mood, rows: u64, w: u64, h: u64, ox: i64, oy: i64) needs { std.tasks.Tasks } {
-    std.tasks.par_for_chunks_mut(mut px, w * 3 * rows) { ix, mut out => strip(cmds, parts, base, mood, ix, rows, w, h, ox, oy, mut out) }
+fn paint(mut px: [f32], cmds: [Cmd], parts: [Part], arts: [bloodstream.heart.Art], base: [f32], lean: [f32], wide: [f32], drag: bloodstream.heart.Drag, mood: Mood, scale: f32, rows: u64, w: u64, h: u64, ox: i64, oy: i64) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut px, w * 3 * rows) { ix, mut out => strip(cmds, parts, arts, base, lean, wide, drag, mood, scale, ix, rows, w, h, ox, oy, mut out) }
 }
 fn halve(mut to: [f32], src: [f32], sw: u64, by: u64, floor: f32, dw: u64, rows: u64) needs { std.tasks.Tasks } {
     std.tasks.par_for_chunks_mut(mut to, dw * 3 * rows) { ix, mut out => shrink(src, sw, by, floor, ix, dw, mut out) }
@@ -669,10 +904,16 @@ fn develop(mut to: [u32], px: [f32], haze: [f32], far: [f32], z: Sizes, ripples:
 
 /// Draws the whole list and leaves finished pixels in `out`.
 pub fn Canvas.render(mut c: Canvas) needs { std.tasks.Tasks } {
-    let z = Sizes { w: c.w, h: c.h, qw: c.qw, qh: c.qh, ew: c.ew, eh: c.eh }
     let mood = c.mood
-    let rows = c.strip
-    paint(mut c.px, c.cmds, c.parts, c.base, mood, rows, z.w, z.h, c.ox, c.oy)
+    let wide: Vec<f32> = []
+    for i in 0..128u64 { wide.push(swell(mood, i.to_f32() / 16.0)) }
+    paint(mut c.px, c.cmds, c.parts, c.arts, c.base, c.lean, wide, c.drag, mood, c.scale, c.strip, c.w, c.h, c.ox, c.oy)
+    c.print()
+}
+
+/// Adds the glow and turns light into finished pixels.
+fn Canvas.print(mut c: Canvas) needs { std.tasks.Tasks } {
+    let z = Sizes { w: c.w, h: c.h, qw: c.qw, qh: c.qh, ew: c.ew, eh: c.eh }
     halve(mut c.quarter, c.px, z.w, 4, 0.42, z.qw, 9)
     halve(mut c.eighth, c.quarter, z.qw, 2, 0.0, z.ew, 9)
     soften(mut c.tall, mut c.haze, c.quarter, z.qw, z.qh, 1)
@@ -680,5 +921,5 @@ pub fn Canvas.render(mut c: Canvas) needs { std.tasks.Tasks } {
     soften(mut c.etall, mut c.far, c.eighth, z.ew, z.eh, 1)
     soften(mut c.etall, mut c.eighth, c.far, z.ew, z.eh, 2)
     soften(mut c.etall, mut c.far, c.eighth, z.ew, z.eh, 3)
-    develop(mut c.out, c.px, c.haze, c.far, z, c.ripples, mood, rows)
+    develop(mut c.out, c.px, c.haze, c.far, z, c.ripples, c.mood, c.strip)
 }

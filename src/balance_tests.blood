@@ -9,8 +9,12 @@ fn report(which: u64, style: u64, label: str, seeds: u32) needs { std.sys.Stdio 
     }
     std.sys.Stdio.eprintln(out)
 }
-test "balance casual" { provide { std.sys.SystemStdio } { for m in 0..3u64 { report(m, 0, "casual", 3u32) } } }
-test "balance clever" { provide { std.sys.SystemStdio } { for m in 0..3u64 { report(m, 1, "clever", 3u32) } } }
+test "balance casual 0" { provide { std.sys.SystemStdio } { report(0, 0, "casual", 3u32) } }
+test "balance casual 1" { provide { std.sys.SystemStdio } { report(1, 0, "casual", 3u32) } }
+test "balance casual 2" { provide { std.sys.SystemStdio } { report(2, 0, "casual", 3u32) } }
+test "balance clever 0" { provide { std.sys.SystemStdio } { report(0, 1, "clever", 3u32) } }
+test "balance clever 1" { provide { std.sys.SystemStdio } { report(1, 1, "clever", 3u32) } }
+test "balance clever 2" { provide { std.sys.SystemStdio } { report(2, 1, "clever", 3u32) } }
 test "balance only neutrophil" { provide { std.sys.SystemStdio } { for m in 0..2u64 { report(m, 10, "only neutrophil", 2u32) } } }
 test "balance only macrophage" { provide { std.sys.SystemStdio } { for m in 0..2u64 { report(m, 11, "only macrophage", 2u32) } } }
 test "balance only platelet" { provide { std.sys.SystemStdio } { for m in 0..2u64 { report(m, 12, "only platelet", 2u32) } } }
@@ -109,4 +113,6 @@ test "endless banker 2" { provide { std.sys.SystemStdio } { endless(2, 2, "banke
 test "endless thrifty 0" { provide { std.sys.SystemStdio } { endless(0, 3, "thrifty") } }
 test "endless thrifty 1" { provide { std.sys.SystemStdio } { endless(1, 3, "thrifty") } }
 test "endless thrifty 2" { provide { std.sys.SystemStdio } { endless(2, 3, "thrifty") } }
-test "balance thrifty" { provide { std.sys.SystemStdio } { for m in 0..3u64 { report(m, 3, "thrifty", 3u32) } } }
+test "balance thrifty 0" { provide { std.sys.SystemStdio } { report(0, 3, "thrifty", 3u32) } }
+test "balance thrifty 1" { provide { std.sys.SystemStdio } { report(1, 3, "thrifty", 3u32) } }
+test "balance thrifty 2" { provide { std.sys.SystemStdio } { report(2, 3, "thrifty", 3u32) } }

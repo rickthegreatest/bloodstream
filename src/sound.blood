@@ -22,6 +22,8 @@ const CLAP: u32 = 14
 @derive(Copy) struct Voice { kind: u32, wait: i64, t: f32 = 0.0, len: f32, hz: f32, amp: f32, l: f32, r: f32, a: f32 = 0.0, b: f32 = 0.0, lp: f32 = 0.0, seed: u32 = 1, wet: f32 = 0.2 }
 
 pub struct Sound {
+    /// On the title screen the song of the first map plays.
+    home: bool = false,
     voices: Vec<Voice>, made: u64, mark: f64,
     pad: Vec<f32>, pad_to: Vec<f32>, pad_phase: Vec<f32>, pad_lp: Vec<f32>, pad_amp: f32, duck: f32,
     combs: Vec<f32>, comb_at: Vec<u64>, comb_lp: Vec<f32>, passes: Vec<f32>, pass_at: Vec<u64>,
@@ -68,7 +70,7 @@ fn Sound.add(mut s: Sound, kind: u32, wait: i64, len: f32, pitch: f32, amp: f32,
 
 /// Turns what happened in the game into notes, each at its exact moment.
 pub fn Sound.hear(mut s: Sound, g: bloodstream.game.Game, pings: [bloodstream.game.Ping], dt: f32) {
-    s.which = g.which
+    s.which = if s.home { 0 } else { g.which }
     s.mark += (dt * RATE).to_f64()
     let edge = s.made.to_f64()
     if s.mark < edge || s.mark > edge + 6000.0 { s.mark = edge + 120.0 }
@@ -87,7 +89,8 @@ pub fn Sound.hear(mut s: Sound, g: bloodstream.game.Game, pings: [bloodstream.ga
                 let bar = p.tone / 8 % 4
                 if p.tone % 8 == 0 || bar != s.chord { s.chord = bar; for i in 0..4u64 { s.pad_to[i] = hz(s.tone(i) + (if i == 0 { 0.0f32 } else { 12.0f32 })) } }
                 s.add(KICK, w, 0.34, 46.0, 0.95, 640.0, 0.05)
-                s.add(KICK, w + (beat_s * 0.30 * RATE).to_i64(), 0.22, 58.0, 0.42, 640.0, 0.05)
+                // Lub, then dub: the second sound is the big valves falling shut.
+                s.add(KICK, w + (beat_s * bloodstream.heart.systole(60.0 / beat_s) * RATE).to_i64(), 0.22, 58.0, 0.42, 640.0, 0.05)
                 if rush { s.add(KICK, w + (beat_s * 0.5 * RATE).to_i64(), 0.24, 50.0, 0.7, 640.0, 0.05) }
                 if (s.fight > 0.5 || rush) && p.tone % 2 == 1 { s.add(CLAP, w, 0.20, 1700.0, if rush { 0.34 } else { 0.18 }, 660.0, 0.35) }
             }

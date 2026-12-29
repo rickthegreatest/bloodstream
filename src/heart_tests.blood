@@ -1,0 +1,70 @@
+namespace bloodstream.heart
+
+/// Volumes of the living heart: ventricles and atria together, and the right atrium.
+fn volumes(at: f32) -> (f32, f32) {
+    let p = shape(at)
+    let bits = swollen(sculpture(1), p.swell)
+    let rods: Vec<Rod> = []
+    for b in bits { rods.push(b.rod()) }
+    let all: f32 = 0.0
+    let atrium: f32 = 0.0
+    let h: f32 = 0.036
+    for i in 0..64u64 {
+        for j in 0..62u64 {
+            let q = warp(p, -1.15 + i.to_f32() * h, -0.98 + j.to_f32() * h)
+            for k in 0..52u64 {
+                let z = -0.92 + k.to_f32() * h
+                let (x, y, d) = (q.x + q.u * z, q.y + q.v * z, q.z + q.w * z)
+                if solid(rods, x, y, d) > 0.0 { continue }
+                let (kind, _) = stuff(bits, x, y, d)
+                if kind[0] + kind[1] > 0.5 { all += 1.0 }
+                if kind[1] > 0.5 && x < 0.0 { atrium += 1.0 }
+            }
+        }
+    }
+    (all, atrium)
+}
+
+test "the heart empties as much as measured in healthy people" {
+    let (full, small) = volumes(0.0)
+    let (squeezed, brim) = volumes(SQUEEZED)
+    let (resting, before) = volumes(KICKED)
+    // The whole heart shrinks by some 8 percent.
+    let shrink = 1.0 - squeezed / full.max(resting)
+    assert shrink > 0.05 && shrink < 0.12
+    // The right atrium lets go of 56 percent, and in its own squeeze of 30 percent of what is left.
+    let out = 1.0 - small / brim
+    assert out > 0.49 && out < 0.63
+    let kick = 1.0 - small / before
+    assert kick > 0.22 && kick < 0.38
+}
+
+test "the way of the valves is the way in the scan" {
+    // Furthest down a third of the way through, still around seven tenths, back up at the end.
+    assert shape(16.0).pull > 0.99 && shape(16.0).squeeze > 0.99
+    for at in [34.0f32, 36.0, 38.0, 40.0] { assert (shape(at).pull - 0.40).abs() < 0.01 }
+    assert shape(0.0).pull == 0.0 && shape(49.99).pull < 0.01
+    // Without a push, nothing moves.
+    let q = warp(Pose {}, 0.3, -0.2)
+    assert (q.x + q.u * 0.4 - 0.3).abs() < 0.0001 && (q.y + q.v * 0.4 + 0.2).abs() < 0.0001 && (q.z + q.w * 0.4 - 0.4).abs() < 0.0001
+}
+
+test "the model never folds, in no direction" {
+    for at in MOMENTS {
+        let p = shape(at)
+        for i in 0..44u64 {
+            for j in 0..56u64 {
+                let x = -1.08 + i.to_f32() * 0.049
+                let y = -1.70 + j.to_f32() * 0.049
+                let e: f32 = 0.01
+                let (q, r, d) = (warp(p, x, y), warp(p, x + e, y), warp(p, x, y + e))
+                for z in [-0.6f32, -0.2, 0.2, 0.5] {
+                    let (ax, ay, az) = (r.x - q.x + (r.u - q.u) * z, r.y - q.y + (r.v - q.v) * z, r.z - q.z + (r.w - q.w) * z)
+                    let (bx, by, bz) = (d.x - q.x + (d.u - q.u) * z, d.y - q.y + (d.v - q.v) * z, d.z - q.z + (d.w - q.w) * z)
+                    let room = q.u * (ay * bz - az * by) + q.v * (az * bx - ax * bz) + q.w * (ax * by - ay * bx)
+                    assert room > 0.0
+                }
+            }
+        }
+    }
+}

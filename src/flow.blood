@@ -13,11 +13,38 @@ pub fn Dice.roll(mut d: Dice) -> f32 {
 }
 pub fn Dice.span(mut d: Dice, a: f32, b: f32) -> f32 { a + (b - a) * d.roll() }
 
-/// How hard the pulse pushes at a phase of the beat; it averages exactly 1.
-pub fn surge(phase: f32) -> f32 {
-    let f = 1.0 - (phase - phase.floor())
-    0.5 + 2.0 * f * f * f
+/// How fast blood in a big vein runs at each moment of the heartbeat; 1 on average.
+///
+/// While the ventricles squeeze, the floor of the atrium drops and sucks blood in: the first and
+/// strongest surge, measured at some 46 cm/s in the great vein above the heart. When they relax
+/// and fill, a second one follows, at some 27 cm/s. Just before the next beat the atrium squeezes
+/// and pushes a little back. `away` is the distance to the heart in beats of travel: the further
+/// out, the calmer the stream.
+pub fn surge(phase: f32, away: f32) -> f32 {
+    let f = phase - phase.floor()
+    let swing = 1.0 - 0.44 * (away * 0.5).min(1.0)
+    1.0 + swing * (FIRST * hump(f, 0.18, 0.20) + SECOND * hump(f, 0.54, 0.17) - BACK * hump(f, 0.94, 0.09) - (FIRST * 0.20 + SECOND * 0.17 - BACK * 0.09) * 1.06667)
 }
+const FIRST: f32 = 2.45
+const SECOND: f32 = 1.38
+const BACK: f32 = 1.10
+fn hump(f: f32, at: f32, wide: f32) -> f32 {
+    let d = (f - at).abs()
+    let u = d.min(1.0 - d) / wide
+    if u >= 1.0 { 0.0 } else { (1.0 - u * u) * (1.0 - u * u) }
+}
+
+/// How far a valve in a vein is open, 0 to 1. Filmed with ultrasound in twenty healthy people, one
+/// round took 1.78 s: 0.27 s opening, 0.65 s open, 0.41 s closing and 0.45 s shut (Lurie, 2003).
+/// Here a round is three heartbeats, which comes to about the same time.
+pub fn gate(beat: f32, away: f32) -> f32 {
+    let v = (beat - away) / 3.0
+    let t = (v - v.floor()) * 1.78
+    let u = if t < 0.27 { t / 0.27 } else if t < 0.92 { 1.0 } else { (1.0 - (t - 0.92) / 0.41).max(0.0) }
+    u * u * (3.0 - 2.0 * u)
+}
+/// A valve is open for this share of the time; as much blood has to get through it as anywhere.
+pub const AJAR: f32 = 0.556
 
 @derive(Copy) pub struct Red {
     e: u64, s: f32, o: f32,
@@ -54,13 +81,13 @@ pub fn Flow.new(m: bloodstream.map.Map, count: u64, seed: u32) -> Flow {
 
 fn place(m: bloodstream.map.Map, mut r: Red) {
     let n = m.at(r.e, r.s)
-    let room = n.r - r.size - 1.5
-    // Sideways the wall stops it; along the stream it may be thrown freely.
-    let side = r.o * room + r.dx * n.nx + r.dy * n.ny
+    // Sideways the wall stops it; along the stream it may be thrown freely, but round the bends.
     let along = r.dx * n.ny - r.dy * n.nx
-    let o = side.clamp(-room, room)
-    r.x = n.x + n.nx * o + n.ny * along
-    r.y = n.y + n.ny * o - n.nx * along
+    let q = if along == 0.0 { n } else { m.at(r.e, (r.s + along).clamp(0.0, m.edges[r.e].len)) }
+    let room = q.r - r.size - 1.5
+    let o = (r.o * room + r.dx * n.nx + r.dy * n.ny).clamp(-room, room)
+    r.x = q.x + q.nx * o
+    r.y = q.y + q.ny * o
 }
 
 /// Picks where blood goes at a fork; `share` falls where the stream is clotted.
@@ -73,19 +100,19 @@ pub fn onward(m: bloodstream.map.Map, share: [f32], e: u64, pick: f32) -> i32 {
 }
 
 /// Moves every cell. `drag` slows the stream per vessel, `beat` is the heartbeat clock.
-pub fn Flow.step(mut f: Flow, m: bloodstream.map.Map, share: [f32], drag: [f32], beat: f32, dt: f32) {
+pub fn Flow.step(mut f: Flow, m: bloodstream.map.Map, share: [f32], drag: [f32], gates: [f32], beat: f32, dt: f32) {
     let damp = (1.0 - dt * 5.0).max(0.0)
     for i in 0..f.reds.len() {
         let r = f.reds[i]
         let n = m.at(r.e, r.s)
         let middle = 1.0 - r.o * r.o * 0.55
-        r.s += 128.0 * r.pace * middle * drag[r.e] * surge(beat - n.arc) * dt
+        r.s = (r.s + 128.0 * r.pace * m.edges[r.e].rush * m.hold(gates, r.e, r.s, 1.0 / AJAR) * middle * drag[r.e] * surge(beat - n.arc, n.arc) * dt).max(0.0)
         if r.s >= m.edges[r.e].len {
             let to = onward(m, share, r.e, f.dice.roll())
             if to >= 0 { r.s -= m.edges[r.e].len; r.e = to.to_u64() }
             else {
-                let pick = (f.dice.roll() * m.entries.len().to_f32()).to_u64()
-                r.e = m.entries[std.num.min(pick, m.entries.len() - 1)]
+                let pick = (f.dice.roll() * m.springs.len().to_f32()).to_u64()
+                r.e = m.springs[std.num.min(pick, m.springs.len() - 1)]
                 r.s = f.dice.span(0.0, 24.0)
                 r.o = f.dice.span(-1.0, 1.0)
                 r.dx = 0.0
@@ -179,7 +206,7 @@ pub fn Flow.nearest(f: Flow, x: f32, y: f32, r: f32) -> Option<u64> {
 
 /// Takes a cell out of the stream; fresh blood replaces it at an entry.
 pub fn Flow.lose(mut f: Flow, m: bloodstream.map.Map, i: u64) {
-    let e = m.entries[i % m.entries.len()]
+    let e = m.springs[i % m.springs.len()]
     f.reds[i].e = e
     f.reds[i].s = 0.0
     f.reds[i].dx = 0.0

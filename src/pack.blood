@@ -61,7 +61,12 @@ fn png(px: [u32], side: u64, n: u64) -> Vec<u8> {
     out
 }
 
-fn portrait(mut k: bloodstream.ink.Canvas) {
+fn portrait(mut k: bloodstream.ink.Canvas) needs { std.tasks.Tasks } {
+    let place = bloodstream.heart.Place { wall: bloodstream.ink.rgb(0.40, 0.13, 0.15), air: bloodstream.ink.rgb(0.52, 0.075, 0.056) }
+    k.drag = bloodstream.heart.Drag.new(655.0 * k.scale, 785.0 * k.scale, 400.0 * k.scale, k.w, k.h)
+    let s = 400.0 * k.scale
+    let forge = bloodstream.heart.Forge { bits: bloodstream.heart.sculpture(3), hide: bloodstream.heart.Hide.new(s), place, tubes: [], hx: 0.0, hy: 0.0, size: 400.0, s }
+    k.arts.push(forge.cast([], 0, bloodstream.heart.pose(0.7, 75.0)))
     k.begin(bloodstream.ink.Mood { bloom: 0.8, exposure: 1.05, vignette: 0.0 }, 0.0, 0.0)
     k.panel(-20.0, -20.0, 1320.0, 1320.0, 0.0, bloodstream.ink.rgb(0.20, 0.012, 0.020), bloodstream.ink.rgb(0.045, 0.002, 0.008), 1.0, 0.0)
     let dice = bloodstream.flow.Dice.new(5u32)
@@ -73,7 +78,7 @@ fn portrait(mut k: bloodstream.ink.Canvas) {
         let _ = i
     }
     k.light(640.0, 640.0, 620.0, bloodstream.ink.rgb(1.0, 0.12, 0.08), 0.30)
-    bloodstream.stage.heart(mut k, 640.0, 690.0, 330.0, 0.25, 1.0, 0.0, 0.0)
+    bloodstream.stage.heart(mut k, 655.0, 785.0, 400.0, 0.7, 75.0, 1.0)
 }
 
 pub fn app(binary: str, to: str) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } {
@@ -101,8 +106,8 @@ pub fn app(binary: str, to: str) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Ta
         <key>CFBundleExecutable</key><string>Bloodstream</string>
         <key>CFBundleIconFile</key><string>Bloodstream</string>
         <key>CFBundlePackageType</key><string>APPL</string>
-        <key>CFBundleShortVersionString</key><string>1.0</string>
-        <key>CFBundleVersion</key><string>1</string>
+        <key>CFBundleShortVersionString</key><string>1.0.1</string>
+        <key>CFBundleVersion</key><string>2</string>
         <key>LSMinimumSystemVersion</key><string>15.0</string>
         <key>LSApplicationCategoryType</key><string>public.app-category.strategy-games</string>
         <key>NSHighResolutionCapable</key><true/>

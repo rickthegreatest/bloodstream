@@ -1,0 +1,848 @@
+/// The heart, sculpted in three dimensions. It is the model itself that beats: for sixteen moments
+/// of the heartbeat it is pulled, squeezed, wrung and swollen in depth, and lit again each time.
+/// Between two of those moments the pictures move on along the same path and melt into each other.
+///
+/// One unit is about 5.9 cm: a heart of 8 to 9 cm across is 1.45 wide. We look at it from the
+/// front, so its right side is on our left; x runs right, y down, z towards us.
+namespace bloodstream.heart
+
+const MUSCLE: u32 = 0
+const ATRIUM: u32 = 1
+const AORTA: u32 = 2
+const LUNGWARD: u32 = 3
+const VEIN: u32 = 4
+const GROUPS: u64 = 5
+
+/// How far the picture reaches around the middle of the heart, in units.
+pub const LEFT: f32 = 1.10
+pub const RIGHT: f32 = 1.10
+pub const TOP: f32 = 1.75
+pub const BOTTOM: f32 = 1.10
+
+/// A finished picture: four planes per row (red, green, blue, cover), colour already times cover.
+/// `pose` is the moment it shows.
+pub struct Art { w: u64, h: u64, s: f32, pose: Pose, px: Vec<f32>, from: Vec<f32>, to: Vec<f32> }
+pub fn Art.none() -> Art { Art { w: 0, h: 0, s: 1.0, pose: Pose {}, px: [], from: [], to: [] } }
+
+/// Finds where each row starts and ends, with room for the rows next to it, so that drawing can
+/// skip what is empty.
+fn Art.trim(mut a: Art) {
+    let first: Vec<f32> = Vec.filled<f32>(a.h, 1.0e9)
+    let last: Vec<f32> = Vec.filled<f32>(a.h, -1.0e9)
+    for y in 0..a.h {
+        let at = y * a.w * 4 + a.w * 3
+        for x in 0..a.w { if a.px[at + x] > 0.0 { if first[y] > 1.0e8 { first[y] = x.to_f32() - 2.0 }; last[y] = x.to_f32() + 2.0 } }
+    }
+    a.from = first.clone()
+    a.to = last.clone()
+    for y in 0..a.h {
+        for n in std.num.max(y, 8) - 8..std.num.min(y + 9, a.h) { a.from[y] = a.from[y].min(first[n]); a.to[y] = a.to[y].max(last[n]) }
+    }
+}
+
+/// A tapering tube from one ball to another; past `gone` (0 to 1) it sinks into the tissue.
+/// `open` tubes are veins the map leads in: their far end lies in the last of the open vein there,
+/// and what covers its blood is left away.
+@derive(Copy) pub struct Bit { kind: u32, x0: f32, y0: f32, z0: f32, r0: f32, x1: f32, y1: f32, z1: f32, r1: f32, gone: f32, open: bool = false }
+
+/// The surroundings: the colour of vein walls here, and the light that the tissue throws back.
+@derive(Copy) pub struct Place { wall: bloodstream.ink.Rgb, air: bloodstream.ink.Rgb }
+
+pub fn sculpture(which: u64) -> Vec<Bit> {
+    let q = [
+        // The left ventricle lies behind and forms the tip; the right one covers most of the front.
+        0.0f32, 0.17, -0.14, -0.12, 0.47, 0.42, 0.46, -0.02, 0.26, 2.0,
+        0.0, 0.40, 0.40, -0.02, 0.27, 0.50, 0.66, 0.02, 0.150, 2.0,
+        0.0, -0.24, -0.06, 0.10, 0.37, 0.20, 0.40, 0.13, 0.25, 2.0,
+        0.0, -0.06, -0.10, 0.17, 0.31, 0.10, -0.38, 0.22, 0.205, 2.0,
+        // Right atrium with its ear over the root of the aorta, and the tip of the left ear.
+        1.0, -0.58, -0.38, -0.08, 0.255, -0.54, 0.00, -0.06, 0.265, 2.0,
+        1.0, -0.50, -0.50, 0.10, 0.150, -0.23, -0.53, 0.23, 0.095, 2.0,
+        1.0, 0.44, -0.40, -0.12, 0.170, 0.66, -0.27, 0.04, 0.105, 2.0,
+        1.0, 0.05, -0.42, -0.46, 0.330, 0.30, -0.30, -0.46, 0.300, 2.0,
+        // The aorta: up, over and away behind, with its three branches.
+        2.0, -0.05, -0.34, 0.03, 0.235, -0.17, -0.84, 0.00, 0.240, 2.0,
+        2.0, -0.17, -0.84, 0.00, 0.240, 0.04, -1.10, -0.12, 0.225, 2.0,
+        2.0, 0.04, -1.10, -0.12, 0.225, 0.34, -1.02, -0.34, 0.195, 2.0,
+        2.0, 0.34, -1.02, -0.34, 0.195, 0.44, -0.55, -0.55, 0.170, 2.0,
+        2.0, -0.10, -1.16, -0.10, 0.100, -0.30, -1.68, -0.08, 0.075, 0.45,
+        2.0, 0.09, -1.22, -0.20, 0.070, 0.04, -1.72, -0.20, 0.052, 0.45,
+        2.0, 0.26, -1.16, -0.32, 0.075, 0.40, -1.68, -0.34, 0.058, 0.45,
+        // The artery to the lungs: in front, then left and right behind the aorta.
+        3.0, 0.10, -0.36, 0.23, 0.205, 0.21, -0.70, 0.12, 0.205, 2.0,
+        3.0, 0.21, -0.70, 0.12, 0.205, 0.44, -0.84, -0.10, 0.165, 2.0,
+        3.0, 0.44, -0.84, -0.10, 0.165, 0.98, -0.80, -0.30, 0.110, 0.22,
+        3.0, 0.20, -0.76, -0.10, 0.160, -0.50, -0.72, -0.40, 0.120, 2.0,
+        // Veins from the left lung.
+        4.0, 0.40, -0.34, -0.42, 0.110, 1.02, -0.46, -0.40, 0.085, 0.55,
+        4.0, 0.40, -0.12, -0.44, 0.110, 1.02, -0.10, -0.46, 0.085, 0.55,
+    ]
+    let out: Vec<Bit> = []
+    for i in 0..q.len() / 10 {
+        let k = i * 10
+        out.push(Bit { kind: q[k].to_u32(), x0: q[k + 1], y0: q[k + 2], z0: q[k + 3], r0: q[k + 4], x1: q[k + 5], y1: q[k + 6], z1: q[k + 7], r1: q[k + 8], gone: q[k + 9] })
+    }
+    if which == 2 {
+        // The lower vein of the left lung is one the map leads in. And the arteries to the arms and
+        // the head dive sooner, behind the vein that crosses in front of them.
+        out.truncate(out.len() - 1)
+        out.push(Bit { kind: VEIN, x0: 0.36, y0: -0.12, z0: -0.26, r0: 0.205, x1: 1.131, y1: -0.046, z1: -0.10, r1: 0.243, gone: 2.0, open: true })
+        for i in 12..15u64 { let b = out[i]; out[i] = Bit { x1: b.x0 + (b.x1 - b.x0) * 0.62, y1: b.y0 + (b.y1 - b.y0) * 0.62, gone: 0.15, ..b } }
+    }
+    // The two great veins. Where the map leads one in, it is as wide as the open vessel there.
+    if which == 2 { out.push(Bit { kind: VEIN, x0: -0.58, y0: -0.46, z0: -0.12, r0: 0.215, x1: -0.60, y1: -1.217, z1: -0.16, r1: 0.264, gone: 2.0, open: true }) }
+    else {
+        out.push(Bit { kind: VEIN, x0: -0.56, y0: -0.36, z0: -0.10, r0: 0.165, x1: -0.60, y1: -0.82, z1: -0.10, r1: 0.142, gone: 2.0 })
+        out.push(Bit { kind: VEIN, x0: -0.60, y0: -0.82, z0: -0.10, r0: 0.142, x1: -0.52, y1: -1.46, z1: -0.16, r1: 0.150, gone: 0.10 })
+    }
+    if which == 2 { out.push(Bit { kind: VEIN, x0: -0.53, y0: 0.06, z0: -0.14, r0: 0.215, x1: -0.543, y1: 0.869, z1: -0.18, r1: 0.260, gone: 2.0, open: true }) }
+    else {
+        out.push(Bit { kind: VEIN, x0: -0.51, y0: 0.04, z0: -0.12, r0: 0.175, x1: -0.54, y1: 0.42, z1: -0.14, r1: 0.152, gone: 2.0 })
+        out.push(Bit { kind: VEIN, x0: -0.54, y0: 0.42, z0: -0.14, r0: 0.152, x1: -0.44, y1: 1.02, z1: -0.24, r1: 0.160, gone: 0.28 })
+    }
+    out
+}
+
+fn melt(a: f32, b: f32, k: f32) -> f32 {
+    let h = (k - (a - b).abs()).max(0.0) / k
+    a.min(b) - h * h * k * 0.25
+}
+fn smooth(a: f32, b: f32, x: f32) -> f32 {
+    let t = ((x - a) / (b - a)).clamp(0.0, 1.0)
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Distance to one tube, and how far along it the nearest point is.
+fn Bit.far(b: Bit, x: f32, y: f32, z: f32) -> (f32, f32) {
+    let ex = b.x1 - b.x0
+    let ey = b.y1 - b.y0
+    let ez = b.z1 - b.z0
+    let px = x - b.x0
+    let py = y - b.y0
+    let pz = z - b.z0
+    let long = ex * ex + ey * ey + ez * ez
+    let u = (px * ex + py * ey + pz * ez) / long
+    let aside = (px * px + py * py + pz * pz - u * u * long).max(0.0)
+    let v = (u + aside.sqrt() * lean(b.r1 - b.r0, long)).clamp(0.0, 1.0)
+    ((aside + (u - v) * (u - v) * long).sqrt() - (b.r0 + (b.r1 - b.r0) * v), u.clamp(0.0, 1.0))
+}
+
+/// On a tube that widens, the nearest point of the wall lies a little towards the wide end: this
+/// much for each unit away from the axis. Without it the ends of a tapering tube show a fold.
+fn lean(wider: f32, long: f32) -> f32 { wider / long / (1.0 - wider * wider / long).max(0.05).sqrt() }
+
+/// A tube made ready for measuring many distances to it.
+@derive(Copy) struct Rod { kind: u32, soft: f32, x: f32, y: f32, z: f32, ex: f32, ey: f32, ez: f32, long: f32, per: f32, lean: f32, r: f32, dr: f32 }
+fn Bit.rod(b: Bit) -> Rod {
+    let (ex, ey, ez) = (b.x1 - b.x0, b.y1 - b.y0, b.z1 - b.z0)
+    let long = ex * ex + ey * ey + ez * ez
+    Rod { kind: b.kind, soft: if b.kind == MUSCLE { 0.20 } else if b.kind == ATRIUM { 0.10 } else { 0.06 }, x: b.x0, y: b.y0, z: b.z0, ex, ey, ez, long, per: 1.0 / long, lean: lean(b.r1 - b.r0, long), r: b.r0, dr: b.r1 - b.r0 }
+}
+
+/// Distance to a tube as seen from the front.
+fn Bit.aside(b: Bit, x: f32, y: f32) -> f32 {
+    let ex = b.x1 - b.x0
+    let ey = b.y1 - b.y0
+    let u = (((x - b.x0) * ex + (y - b.y0) * ey) / (ex * ex + ey * ey).max(1.0e-6)).clamp(0.0, 1.0)
+    std.f32.hypot(x - b.x0 - ex * u, y - b.y0 - ey * u) - b.r0.max(b.r1)
+}
+
+/// Distance to the whole heart. Parts of one chamber flow together; different parts only just touch.
+fn solid(rods: [Rod], x: f32, y: f32, z: f32) -> f32 {
+    let best: f32 = 9.0
+    let own: f32 = 9.0
+    let kind: u32 = 99
+    for b in rods {
+        if b.kind != kind { if own < best + 0.045 { best = melt(best, own, 0.045) }; own = 9.0; kind = b.kind }
+        let px = x - b.x
+        let py = y - b.y
+        let pz = z - b.z
+        let u = (px * b.ex + py * b.ey + pz * b.ez) * b.per
+        let aside = (px * px + py * py + pz * pz - u * u * b.long).max(0.0)
+        let v = (u + aside.sqrt() * b.lean).clamp(0.0, 1.0)
+        let d = (aside + (u - v) * (u - v) * b.long).sqrt() - b.r - b.dr * v
+        if d < own + b.soft {
+            let h = (b.soft - (own - d).abs()).max(0.0)
+            own = own.min(d) - h * h / b.soft * 0.25
+        }
+    }
+    if own < best + 0.045 { melt(best, own, 0.045) } else { best }
+}
+
+/// What the surface is made of here: a share for each kind of tissue, and how solid it still is.
+fn stuff(bits: [Bit], x: f32, y: f32, z: f32) -> ([f32; 5], f32) {
+    let near: [f32; 5] = [9.0, 9.0, 9.0, 9.0, 9.0]
+    let fade: f32 = 1.0
+    let best: f32 = 9.0
+    for b in bits {
+        let (d, u) = b.far(x, y, z)
+        let k = b.kind.to_u64()
+        near[k] = near[k].min(d)
+        if d < best {
+            best = d
+            fade = if b.gone < 1.0 { 1.0 - smooth(b.gone, 1.0, u) } else { 1.0 }
+        }
+    }
+    // Where a vein opens into an atrium the one turns into the other bit by bit.
+    let from: u64 = 0
+    for i in 0..GROUPS { if near[i] <= best { from = i } }
+    let sum: f32 = 0.0
+    for i in 0..GROUPS { let w = (1.0 - (near[i] - best) / (if i + from == 5 && i != from && (i == 4 || from == 4) { 0.085 } else { 0.020 })).max(0.0); near[i] = w * w; sum += near[i] }
+    for i in 0..GROUPS { near[i] = near[i] / sum }
+    (near, fade)
+}
+
+/// Distance in the picture to a winding line, and how far along it (0 to 1).
+fn trail(q: [f32], x: f32, y: f32) -> (f32, f32) {
+    let best: f32 = 9.0
+    let at: f32 = 0.0
+    let n = q.len() / 2 - 1
+    for i in 0..n {
+        let ex = q[i * 2 + 2] - q[i * 2]
+        let ey = q[i * 2 + 3] - q[i * 2 + 1]
+        let px = x - q[i * 2]
+        let py = y - q[i * 2 + 1]
+        let u = ((px * ex + py * ey) / (ex * ex + ey * ey)).clamp(0.0, 1.0)
+        let d = std.f32.hypot(px - ex * u, py - ey * u)
+        if d < best { best = d; at = (i.to_f32() + u) / n.to_f32() }
+    }
+    (best, at)
+}
+
+// The grooves between the chambers. The coronary arteries run in them, bedded in fat.
+const RIGHT_GROOVE: [f32; 14] = [-0.10, -0.46, -0.26, -0.36, -0.37, -0.20, -0.415, -0.02, -0.38, 0.16, -0.29, 0.31, -0.14, 0.43]
+const FRONT_GROOVE: [f32; 14] = [0.32, -0.43, 0.275, -0.28, 0.255, -0.10, 0.275, 0.08, 0.325, 0.27, 0.39, 0.46, 0.465, 0.66]
+const LEFT_GROOVE: [f32; 8] = [0.32, -0.43, 0.46, -0.35, 0.60, -0.20, 0.68, 0.00]
+const TWIGS: [f32; 48] = [
+    0.262, -0.16, 0.37, -0.06, 0.47, 0.09, 0.53, 0.27,
+    0.285, 0.11, 0.39, 0.20, 0.47, 0.33, 0.52, 0.47,
+    0.265, -0.02, 0.16, 0.05, 0.08, 0.16, 0.04, 0.28,
+    -0.41, 0.03, -0.28, 0.08, -0.16, 0.07, -0.05, 0.12,
+    -0.35, 0.22, -0.20, 0.26, -0.06, 0.34, 0.09, 0.42,
+    0.55, -0.27, 0.58, -0.12, 0.62, 0.04, 0.62, 0.20,
+]
+
+/// Fine relief on the surface: how high it stands, how much fat, artery and vein is there.
+/// Written for bare muscle, atrium and vessel in turn, five values each.
+const HIDE: u64 = 15
+fn skin(x: f32, y: f32, mut out: [f32], at: u64) {
+    // Nothing in a body is ruler-straight.
+    let wx = x + (bloodstream.map.noise(x * 9.0 + 3.0, y * 9.0) - 0.5) * 0.040 + (bloodstream.map.noise(x * 23.0, y * 23.0 + 9.0) - 0.5) * 0.012
+    let wy = y + (bloodstream.map.noise(x * 9.0 + 50.0, y * 9.0 + 7.0) - 0.5) * 0.040
+    let (a, ua) = trail(RIGHT_GROOVE, wx, wy)
+    let (b, ub) = trail(FRONT_GROOVE, wx, wy)
+    let (c, uc) = trail(LEFT_GROOVE, wx, wy)
+    let lump = bloodstream.map.noise(wx * 19.0 + 11.0, wy * 19.0) * 0.72 + bloodstream.map.noise(wx * 41.0, wy * 41.0 + 5.0) * 0.28
+    let patch = bloodstream.map.noise(x * 7.0 + 21.0, y * 7.0 + 2.0)
+    let bed = (1.0 - a / (0.100 - 0.030 * ua)).max(1.0 - b / (0.094 - 0.048 * ub)).max(1.0 - c / (0.090 - 0.030 * uc))
+    // The right edge of the right ventricle carries more of it than the rest.
+    let brim = smooth(0.18, 0.0, (y - 0.42 - (x + 0.10) * 0.55).abs()) * smooth(0.30, -0.05, x) * 0.42
+    let greasy = smooth(0.00, 0.58, bed.max(brim) + (lump - 0.5) * 0.40 + (patch - 0.5) * 0.36)
+    let red: f32 = 0.0
+    let blue: f32 = 0.0
+    let tube: f32 = 0.0
+    for (d, u, wide) in [(a, ua, 0.021f32), (b, ub, 0.022), (c, uc, 0.018)] {
+        let r = wide * (1.0 - 0.50 * u)
+        let k = (1.0 - d / r).max(0.0)
+        red = red.max(smooth(0.0, 0.35, k))
+        tube = tube.max((1.0 - (1.0 - k) * (1.0 - k)).max(0.0).sqrt() * r)
+    }
+    for i in 0..6u64 {
+        let (d, u) = trail(TWIGS[i * 8..i * 8 + 8], wx, wy)
+        let r = 0.0120 * (1.0 - 0.72 * u)
+        let k = (1.0 - d / r).max(0.0)
+        red = red.max(smooth(0.0, 0.5, k) * (1.0 - 0.35 * u))
+        tube = tube.max((1.0 - (1.0 - k) * (1.0 - k)).max(0.0).sqrt() * r)
+    }
+    // Beside each large artery runs a vein.
+    for (d, u, wide) in [(trail(FRONT_GROOVE, wx + 0.046, wy - 0.012), 0.0f32, 0.024f32)] {
+        let r = wide * (1.0 - 0.45 * d.1) + u
+        let k = (1.0 - d.0 / r).max(0.0)
+        blue = blue.max(smooth(0.0, 0.4, k) * (1.0 - red))
+        tube = tube.max((1.0 - (1.0 - k) * (1.0 - k)).max(0.0).sqrt() * r * 0.8)
+    }
+    // Muscle fibres sweep down towards the tip; atria are crumpled; vessels are nearly smooth.
+    let along = x * 0.78 + y * 0.62 + (x * 2.4 + 0.6).sin() * 0.06
+    let fibre = bloodstream.map.noise(along * 46.0, (x * 0.62 - y * 0.78) * 5.0) * 0.6 + bloodstream.map.noise(along * 105.0, (x * 0.62 - y * 0.78) * 9.0 + 4.0) * 0.4
+    let crumple = (bloodstream.map.noise(wx * 15.0 + 4.0 + wy * 5.0, wy * 13.0 - wx * 4.0) * 0.7 + bloodstream.map.noise(wx * 34.0 + 4.0, wy * 30.0) * 0.3)
+    let ripple = (bloodstream.map.noise(x * 30.0, y * 9.0) - 0.5) * 0.004
+    for k in 0..3u64 {
+        let heart: f32 = if k == 0 { 1.0 } else if k == 1 { 0.5 } else { 0.0 }
+        let fat = greasy * heart
+        let own = if k == 0 { (fibre - 0.5) * 0.0052 * (1.0 - fat) } else if k == 1 { crumple * 0.013 * (1.0 - fat) } else { ripple }
+        out[at + k * 5] = fat * (0.008 + 0.017 * lump) + tube * heart * 0.95 + own
+        out[at + k * 5 + 1] = fat
+        out[at + k * 5 + 2] = red * heart
+        out[at + k * 5 + 3] = blue * heart
+        out[at + k * 5 + 4] = fibre * 0.6 + patch * 0.4
+    }
+}
+
+/// The skin of the resting heart, laid out flat; it moves along with the flesh under it.
+pub struct Hide { w: u64, h: u64, s: f32, v: Vec<f32> }
+pub fn Hide.none() -> Hide { Hide { w: 0, h: 0, s: 1.0, v: [] } }
+fn tan_row(s: f32, ix: u64, mut out: [f32]) {
+    let y = ix.to_f32() / s - TOP
+    for i in 0..out.len() / HIDE { skin(i.to_f32() / s - LEFT, y, mut out, i * HIDE) }
+}
+fn tan_all(mut v: [f32], w: u64, s: f32) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut v, w * HIDE) { ix, mut out => tan_row(s, ix, mut out) }
+}
+pub fn Hide.new(s: f32) -> Hide needs { std.tasks.Tasks } {
+    let w = ((LEFT + RIGHT) * s).to_u64() + 2
+    let h = ((TOP + BOTTOM) * s).to_u64() + 2
+    let a = Hide { w, h, s, v: Vec.filled<f32>(w * h * HIDE, 0.0) }
+    tan_all(mut a.v, w, s)
+    a
+}
+/// The skin at a place, for a surface that is `m` muscle, `a` atrium and `t` vessel.
+fn Hide.at(d: Hide, x: f32, y: f32, m: f32, a: f32, t: f32) -> [f32; 5] {
+    let u = ((x + LEFT) * d.s).clamp(0.0, (d.w - 2).to_f32())
+    let v = ((y + TOP) * d.s).clamp(0.0, (d.h - 2).to_f32())
+    let i = u.to_u64()
+    let j = v.to_u64()
+    let fu = u - i.to_f32()
+    let fv = v - j.to_f32()
+    let p = (j * d.w + i) * HIDE
+    let q = p + d.w * HIDE
+    let out: [f32; 5] = [0.0, 0.0, 0.0, 0.0, 0.0]
+    for (k, share) in [(0u64, m), (5, a), (10, t)] {
+        if share <= 0.0 { continue }
+        for c in 0..5u64 {
+            let up = d.v[p + k + c] + (d.v[p + HIDE + k + c] - d.v[p + k + c]) * fu
+            let low = d.v[q + k + c] + (d.v[q + HIDE + k + c] - d.v[q + k + c]) * fu
+            out[c] += (up + (low - up) * fv) * share
+        }
+    }
+    out
+}
+
+fn unit(x: f32, y: f32, z: f32) -> (f32, f32, f32) {
+    let l = (x * x + y * y + z * z).sqrt().max(1.0e-6)
+    (x / l, y / l, z / l)
+}
+
+/// The one light everything in the body stands in: from the upper left, in front. Takes the way a
+/// surface faces, its colour, how open it lies (`crease`), how much sun it gets and how wet it is.
+pub const SUN: [f32; 3] = [-0.50, -0.66, 0.56]
+pub fn shade(sx: f32, sy: f32, sz: f32, r: f32, g: f32, b: f32, crease: f32, sun: f32, wetness: f32, place: Place) -> (f32, f32, f32) {
+    let facing = sx * SUN[0] + sy * SUN[1] + sz * SUN[2]
+    // Red light travels a little way through living tissue, so shadows edge into red.
+    let lr = ((facing + 0.32) / 1.32).max(0.0) * (0.30 + 0.70 * sun)
+    let lg = ((facing + 0.10) / 1.10).max(0.0) * (0.12 + 0.88 * sun)
+    let sky = ((0.5 - sy * 0.5) * 0.24 + 0.10) * crease
+    let edge = 1.0 - sz.clamp(0.0, 1.0)
+    let bounce = ((sy * 0.5 + 0.5) * 0.14 + edge * edge * edge * 0.30) * crease
+    // Wet: one tight highlight and one broad sheen.
+    let l = (SUN[0] * SUN[0] + SUN[1] * SUN[1] + (SUN[2] + 1.0) * (SUN[2] + 1.0)).sqrt()
+    let mirror = ((sx * SUN[0] + sy * SUN[1] + sz * (SUN[2] + 1.0)) / l).max(0.0)
+    let m2 = mirror * mirror
+    let m4 = m2 * m2
+    let m8 = m4 * m4
+    let m16 = m8 * m8
+    let m64 = m16 * m16 * m16 * m16
+    let wet = (m64 * m64 * 0.80 + m16 * 0.10) * sun * wetness * (0.30 + 0.70 * crease)
+    (
+        r * (lr * 1.55 + sky) * (0.40 + 0.60 * crease) + bounce * place.air.r * (0.6 + r) + wet,
+        g * (lg * 1.55 + sky) * (0.25 + 0.75 * crease) + bounce * place.air.g + wet * 0.84,
+        b * (lg * 1.55 + sky) * (0.25 + 0.75 * crease) + bounce * place.air.b + wet * 0.78,
+    )
+}
+
+// ---- how it lies in the tissue -----------------------------------------------------------------
+
+/// The outline as seen from the front. `edge` is the distance to it (negative inside), without the
+/// tubes where they have dived into the tissue; `bump` is how high a buried tube still
+/// lifts the tissue over it, and `red` whether that is an artery (1) or a vein (0).
+@derive(Copy) pub struct Lie { edge: f32, bump: f32, red: f32 }
+pub fn lie(bits: [Bit], x: f32, y: f32) -> Lie {
+    let edge: f32 = 9.0
+    let bump: f32 = 0.0
+    let red: f32 = 0.0
+    for b in bits {
+        let ex = b.x1 - b.x0
+        let ey = b.y1 - b.y0
+        let dives = b.gone < 1.0 && !b.open
+        let u = (((x - b.x0) * ex + (y - b.y0) * ey) / (ex * ex + ey * ey).max(1.0e-6)).clamp(0.0, if dives { 5.0 } else { 1.0 })
+        let r = b.r0 + (b.r1 - b.r0) * u.min(1.0)
+        let d = std.f32.hypot(x - b.x0 - ex * u, y - b.y0 - ey * u) - r
+        if !dives { edge = edge.min(d); continue }
+        let deep = smooth(b.gone - 0.15, b.gone + 0.25, u)
+        if u < 1.0 { edge = edge.min(d + deep * 0.30) }
+        let q = (d / r + 1.0).min(1.35) / 1.35
+        let lift = deep * (1.0 - q * q) * (1.0 - q * q) * r * (1.0 - smooth(1.0, 4.0, u))
+        if lift > bump { bump = lift; red = if b.kind == VEIN { 0.0 } else { 1.0 } }
+    }
+    Lie { edge, bump, red }
+}
+
+/// Keeps only the parts that can matter within `r` of a place.
+pub fn around(bits: [Bit], x: f32, y: f32, r: f32, mut out: Vec<Bit>) {
+    out.clear()
+    for b in bits {
+        let ex = b.x1 - b.x0
+        let ey = b.y1 - b.y0
+        let u = (((x - b.x0) * ex + (y - b.y0) * ey) / (ex * ex + ey * ey).max(1.0e-6)).clamp(0.0, if b.gone < 1.0 && !b.open { 5.0 } else { 1.0 })
+        let d = std.f32.hypot(x - b.x0 - ex * u, y - b.y0 - ey * u) - b.r0.max(b.r1)
+        if d < r + (if u > 1.2 { 0.10 } else { 0.66 }) { out.push(b) }
+    }
+}
+
+/// How far the tissue has grown over the edge of the heart at this place, 0 to 1. `blood` is the
+/// distance to an open vessel in units: nothing grows across one.
+pub fn overgrown(l: Lie, x: f32, y: f32, blood: f32) -> f32 {
+    if l.edge < -0.20 { return 0.0 }
+    // Thin, see-through membrane: it starts well inside the edge and thickens outwards.
+    // The tip of the left ear and the root of the lower vein stay free.
+    let grown = smooth(0.30, 0.75, bloodstream.map.noise(x * 2.9 + 8.0, y * 2.9 + 1.0)) * smooth(0.02, 0.10, blood) * (1.0 - bell(x, y, 0.62, -0.34, 0.42).sqrt()) * (1.0 - bell(x, y, -0.50, 0.42, 0.46).sqrt())
+    let ragged = 0.040 * (bloodstream.map.noise(x * 13.0, y * 13.0 + 3.0) - 0.5) * grown
+    smooth(-0.012 - 0.100 * grown, 0.012 - 0.028 * grown, l.edge + ragged)
+}
+
+/// How a small step in the living heart (across, down, towards us) moves the matching place in the
+/// resting one. Turns light and slopes from the one into the other.
+@derive(Copy) struct Frame { ax: f32, ay: f32, az: f32, bx: f32, by: f32, bz: f32, cx: f32, cy: f32, cz: f32 }
+
+/// Colour of the surface at (x, y, z) in the resting heart, as it lies and is lit now.
+/// `near` are the parts close by, `rods` the same made ready, `casters` those that can stand in the
+/// sun. `old` is how open and how sunny the last place was, and where.
+fn light(near: [Bit], rods: [Rod], casters: [Rod], hide: Hide, f: Frame, place: Place, x: f32, y: f32, z: f32, mut old: [f32; 4]) -> (f32, f32, f32, f32) {
+    let e: f32 = 0.004
+    let a = solid(rods, x + e, y - e, z - e)
+    let b = solid(rods, x - e, y - e, z + e)
+    let c = solid(rods, x - e, y + e, z - e)
+    let d = solid(rods, x + e, y + e, z + e)
+    let (nx, ny, nz) = unit(a - b - c + d, -a - b + c + d, -a + b - c + d)
+    let (kind, fade) = stuff(near, x, y, z)
+    let tubes = kind[2] + kind[3] + kind[4]
+    // Relief bends the light; the deeper shape stays as it is.
+    let t = hide.at(x, y, kind[0], kind[1], tubes)
+    let h: f32 = 0.0040
+    let gx = (hide.at(x + h, y, kind[0], kind[1], tubes)[0] - t[0]) / h
+    let gy = (hide.at(x, y + h, kind[0], kind[1], tubes)[0] - t[0]) / h
+    let flat = nz.clamp(0.0, 1.0)
+    let (rx, ry, rz) = (nx - gx * flat, ny - gy * flat, nz + 0.0001)
+    // From the resting heart to the way this place faces now.
+    let (sx, sy, sz) = unit(f.ax * rx + f.ay * ry + f.az * rz, f.bx * rx + f.by * ry + f.bz * rz, f.cx * rx + f.cy * ry + f.cz * rz)
+    // And the sunlight the other way around.
+    let (lx, ly, lz) = unit(f.ax * SUN[0] + f.bx * SUN[1] + f.cx * SUN[2], f.ay * SUN[0] + f.by * SUN[1] + f.cy * SUN[2], f.az * SUN[0] + f.bz * SUN[1] + f.cz * SUN[2])
+    // Creases are dark, and one part throws its shadow on the next.
+    let crease = old[0]
+    let sun = old[1]
+    if old[3] > 0.5 && (z - old[2]).abs() < 0.012 { old[3] = 0.0 }
+    else {
+        let open: f32 = 0.0
+        let weight: f32 = 1.0
+        for i in 1..=5u64 {
+            let r = i.to_f32() * 0.045
+            open += (r - solid(rods, x + nx * r, y + ny * r, z + nz * r)).max(0.0) * weight
+            weight *= 0.72
+        }
+        crease = (1.0 - open * 4.2).clamp(0.10, 1.0)
+        sun = 1.0
+        let far: f32 = 0.030
+        // What faces away from the sun is dark anyway.
+        if nx * lx + ny * ly + nz * lz > -0.30 {
+            for _ in 0..20u64 {
+                let up = z + nz * 0.012 + lz * far
+                let q = solid(casters, x + nx * 0.012 + lx * far, y + ny * 0.012 + ly * far, up)
+                sun = sun.min(q * 9.0 / far + 0.12)
+                if sun < 0.02 || up > 0.62 || far > 1.1 { break }
+                far += q.max(0.024)
+            }
+        }
+        sun = sun.clamp(0.0, 1.0)
+        old[0] = crease
+        old[1] = sun
+        old[2] = z
+        old[3] = 1.0
+    }
+    // Base colours: red-brown muscle, thin-walled atria, pale elastic arteries, dark veins, yellow fat.
+    let r = 0.36 * kind[0] + 0.33 * kind[1] + 0.58 * kind[2] + 0.44 * kind[3] + place.wall.r * kind[4]
+    let g = 0.040 * kind[0] + 0.050 * kind[1] + 0.235 * kind[2] + 0.150 * kind[3] + place.wall.g * kind[4]
+    let v = 0.030 * kind[0] + 0.052 * kind[1] + 0.175 * kind[2] + 0.155 * kind[3] + place.wall.b * kind[4]
+    let tone = 0.72 + t[4] * 0.56
+    r *= tone
+    g *= tone
+    v *= tone
+    r += (0.66 - r) * t[1] * 0.92
+    g += (0.385 - g) * t[1] * 0.92
+    v += (0.155 - v) * t[1] * 0.92
+    r += (0.62 - r) * t[2]
+    g += (0.040 - g) * t[2]
+    v += (0.030 - v) * t[2]
+    r += (0.20 - r) * t[3]
+    g += (0.036 - g) * t[3]
+    v += (0.105 - v) * t[3]
+    // Where the tissue climbs over the edge it leaves a dark seam.
+    let (cr, cg, cb) = shade(sx, sy, sz, r, g, v, crease, sun, 0.75 + 0.5 * t[1], place)
+    (cr, cg, cb, fade)
+}
+
+/// Everything needed to picture the heart of one map; `s` is its size in pixels.
+pub struct Forge { bits: Vec<Bit>, hide: Hide, place: Place, tubes: Vec<bloodstream.map.Tube>, hx: f32, hy: f32, size: f32, s: f32 }
+pub fn Forge.none() -> Forge { Forge { bits: [], hide: Hide.none(), place: Place { wall: bloodstream.ink.rgb(0.0, 0.0, 0.0), air: bloodstream.ink.rgb(0.0, 0.0, 0.0) }, tubes: [], hx: 0.0, hy: 0.0, size: 1.0, s: 1.0 } }
+
+/// The picture of the map around the heart, to take the edges of the open veins from.
+@derive(Copy) struct Ground { w: u64, scale: f32 }
+fn Ground.at(q: Ground, base: [f32], x: f32, y: f32) -> (f32, f32, f32) {
+    let u = (x * q.scale - 0.5).max(0.0)
+    let v = (y * q.scale - 0.5).max(0.0)
+    let i = std.num.min(u.to_u64(), q.w - 2)
+    let row = q.w * bloodstream.ink.PLANES
+    let at = std.num.min(v.to_u64(), base.len() / row - 2) * row + i
+    let fu = (u - i.to_f32()).min(1.0)
+    let fv = v - v.floor()
+    let out: [f32; 3] = [0.0, 0.0, 0.0]
+    for c in 0..3u64 {
+        let k = at + q.w * c
+        let a = base[k] + (base[k + 1] - base[k]) * fu
+        let b = base[k + row] + (base[k + row + 1] - base[k + row]) * fu
+        out[c] = a + (b - a) * fv
+    }
+    (out[0], out[1], out[2])
+}
+
+fn carve(bits: [Bit], g: Forge, base: [f32], ground: Ground, p: Pose, w: u64, ix: u64, mut out: [f32]) {
+    let px = 1.0 / g.s
+    let y = (ix.to_f32() + 0.5) * px - TOP
+    let near: Vec<Bit> = []
+    let rods: Vec<Rod> = []
+    let casters: Vec<Rod> = []
+    let old: [f32; 4] = [1.0, 1.0, 9.0, 0.0]
+    let pipes: Vec<bloodstream.map.Tube> = []
+    let start: f32 = 0.98
+    for i in 0..w {
+        let x = (i.to_f32() + 0.5) * px - LEFT
+        if i % 16 == 0 {
+            near.clear()
+            rods.clear()
+            casters.clear()
+            let m = warp(p, x + 8.0 * px, y)
+            let (mx, my) = (m.x + m.u * AXIS_Z, m.y + m.v * AXIS_Z)
+            // What lies in front of or behind the axis is wrung sideways.
+            let room = 9.0 * px + 0.40 * std.f32.hypot(m.u, m.v)
+            for b in bits {
+                // Near enough to melt into what is here, or on the way to the sun.
+                let here = b.aside(mx, my) - room
+                if here < 0.23 { near.push(b); rods.push(b.rod()) }
+                if here < 0.10 || b.aside(mx - 0.16, my - 0.21) - room < 0.10 || b.aside(mx - 0.32, my - 0.42) - room < 0.10 || b.aside(mx - 0.48, my - 0.63) - room < 0.10 { casters.push(b.rod()) }
+            }
+            if !near.is_empty() { bloodstream.map.gather(g.tubes, g.hx + mx * g.size, g.hy + my * g.size, 14.0, mut pipes) }
+        }
+        if near.is_empty() { continue }
+        if i % 8 == 0 {
+            // One look for eight pixels, that stops well before the first of them can touch anything.
+            let c = warp(p, x + 3.5 * px, y)
+            start = 0.98
+            for _ in 0..40u64 {
+                let d = solid(rods, c.x + c.u * start, c.y + c.v * start, c.z + c.w * start) - 7.0 * px
+                if d < 0.006 || start < -0.95 { break }
+                start -= d * 0.80
+            }
+        }
+        if start < -0.95 { continue }
+        // A straight look into the living heart is a straight line through the resting one too.
+        let q = warp(p, x, y)
+        let long = (q.u * q.u + q.v * q.v + q.w * q.w).sqrt()
+        let z = start
+        let least: f32 = 9.0
+        let at: f32 = 0.0
+        let hit = false
+        for _ in 0..100u64 {
+            let d = solid(rods, q.x + q.u * z, q.y + q.v * z, q.z + q.w * z)
+            if d < least { least = d; at = z }
+            if d < 0.0012 { hit = true; break }
+            z -= (d * 0.85).max(0.0012) / long
+            if z < -0.95 { break }
+        }
+        // A ray that only just misses gives the soft edge.
+        let cover = if hit { 1.0 } else { (1.0 - least / (px * 1.3)).clamp(0.0, 1.0) }
+        if cover <= 0.0 { continue }
+        let (bx, by) = (q.x + q.u * AXIS_Z, q.y + q.v * AXIS_Z)
+        let (blood, _) = bloodstream.map.reach(pipes, g.hx + bx * g.size, g.hy + by * g.size)
+        let l = lie(bits, bx, by)
+        let over = overgrown(l, bx, by, blood / g.size)
+        // Nor over the veins that lead in.
+        for b in near { if b.open { over *= smooth(-0.03, 0.03, b.aside(bx, by)) } }
+        if over >= 1.0 { continue }
+        let e: f32 = 0.004
+        let r = warp(p, x + e, y)
+        let d = warp(p, x, y + e)
+        let f = Frame {
+            ax: (r.x - q.x + (r.u - q.u) * at) / e, ay: (r.y - q.y + (r.v - q.v) * at) / e, az: (r.z - q.z + (r.w - q.w) * at) / e,
+            bx: (d.x - q.x + (d.u - q.u) * at) / e, by: (d.y - q.y + (d.v - q.v) * at) / e, bz: (d.z - q.z + (d.w - q.w) * at) / e,
+            cx: q.u, cy: q.v, cz: q.w,
+        }
+        let (cr, cg, cb, fade) = light(near, rods, casters, g.hide, f, g.place, q.x + q.u * at, q.y + q.v * at, q.z + q.w * at, mut old)
+        // Towards its edge the heart turns away and sinks into shadow.
+        let dusk = 1.0 - 0.34 * smooth(-0.16, 0.0, l.edge)
+        // A vein that the map leads in: here its open part ends in a round lip, and the whole vein
+        // goes on from there. The lip is the one painted on the map, so that the two are one.
+        let mine: f32 = 9.0
+        let rest: f32 = 9.0
+        let along: f32 = 0.0
+        for b in near {
+            let (d, u) = b.far(q.x + q.u * at, q.y + q.v * at, q.z + q.w * at)
+            if b.open { if d < mine { mine = d; along = (1.0 - u) * std.f32.hypot(b.x1 - b.x0, b.y1 - b.y0) * g.size } } else { rest = rest.min(d) }
+        }
+        if mine < 1.0 && !base.is_empty() {
+            let own = smooth(-0.020, 0.020, rest - mine)
+            let (sx, sy) = bend(p, x, y)
+            let k = 1.0 - smooth(0.80, 1.04, std.f32.hypot(x, y + 0.04))
+            let mx = g.hx + (x - (x - sx) * k) * g.size
+            let my = g.hy + (y - (y - sy) * k) * g.size
+            let (deep, _) = bloodstream.map.reach(pipes, mx, my)
+            let (br, bg, bb) = ground.at(base, mx, my)
+            let lip = own * smooth(9.5, 4.0, deep)
+            // Right behind the lip lies a soft shadow.
+            let hollow = 1.0 - 0.34 * own * smooth(26.0, 9.0, deep)
+            cr = cr * dusk * hollow
+            cg = cg * dusk * hollow
+            cb = cb * dusk * hollow
+            cr += (br - cr) * lip
+            cg += (bg - cg) * lip
+            cb += (bb - cb) * lip
+            dusk = 1.0
+            // Nothing covers the blood, and beside the open vein the map shows its own wall.
+            fade *= 1.0 - own * (1.0 - smooth(-5.0, -3.2, deep) * smooth(2.0, 34.0, along))
+        }
+        let a = cover * fade * (1.0 - over)
+        out[i] = cr * dusk * a
+        out[w + i] = cg * dusk * a
+        out[w * 2 + i] = cb * dusk * a
+        out[w * 3 + i] = a
+    }
+}
+
+fn carve_all(mut px: [f32], bits: [Bit], g: Forge, base: [f32], ground: Ground, p: Pose, w: u64) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut px, w * 4) { ix, mut out => carve(bits, g, base, ground, p, w, ix, mut out) }
+}
+
+/// The great arteries widen with every beat: the one to the lungs by 19 percent, the aorta by 11.
+fn swollen(bits: [Bit], swell: f32) -> Vec<Bit> {
+    let out: Vec<Bit> = []
+    for b in bits {
+        let k = 1.0 + swell * (if b.kind == LUNGWARD { 0.19 } else if b.kind == AORTA { 0.11 } else { 0.0 })
+        out.push(Bit { r0: b.r0 * k, r1: b.r1 * k, ..b })
+    }
+    out
+}
+
+/// Pictures the heart in one pose. `base` is the painted map, `wide` pixels across; or nothing.
+pub fn Forge.cast(g: Forge, base: [f32], wide: u64, p: Pose) -> Art needs { std.tasks.Tasks } {
+    let w = ((LEFT + RIGHT) * g.s).to_u64()
+    let h = ((TOP + BOTTOM) * g.s).to_u64()
+    let art = Art { w, h, s: g.s, pose: p, px: Vec.filled<f32>(w * h * 4, 0.0), from: [], to: [] }
+    carve_all(mut art.px, swollen(g.bits, p.swell), g, base, Ground { w: wide, scale: g.s / g.size }, p, w)
+    art.trim()
+    art
+}
+
+// ---- the beat ----------------------------------------------------------------------------------
+
+/// How far each movement has got, all 0 to 1: the pull of the valves towards the tip on the right
+/// side, the same on the left together with the squeeze of the walls, the wringing, the squeeze of
+/// the atria (below 0 while they are bulging with blood), and the arteries taking the push. `at` is the place in the beat, 0 to 50.
+@derive(Copy) pub struct Pose { pull: f32 = 0.0, squeeze: f32 = 0.0, wring: f32 = 0.0, atria: f32 = 0.0, swell: f32 = 0.0, at: f32 = 0.0 }
+@inline pub fn Pose.less(p: Pose, q: Pose) -> Pose { Pose { pull: p.pull - q.pull, squeeze: p.squeeze - q.squeeze, wring: p.wring - q.wring, atria: p.atria - q.atria, swell: p.swell - q.swell, at: 0.0 } }
+
+/// How long the ventricles squeeze, as a part of the beat: 270 ms at 75 beats a minute, and 1.7 ms
+/// less for every beat more. So a faster heart saves mostly on its rest.
+pub fn systole(bpm: f32) -> f32 { ((0.270 - 0.0017 * (bpm - 75.0)) * bpm / 60.0).clamp(0.25, 0.50) }
+
+/// The way of the valve ring towards the tip, followed through a moving MRI scan of a healthy heart
+/// that shows one beat in fifty pictures; this is every second one. First the right side, then the
+/// left. Down in a third of the beat, a quick spring back, a rest, and the last push by the atria.
+const RIGHT_WAY: [f32; 26] = [0.0, 0.10, 0.225, 0.38, 0.59, 0.785, 0.91, 0.975, 1.0, 0.967, 0.867, 0.655, 0.45, 0.325, 0.29, 0.32, 0.368, 0.395, 0.402, 0.402, 0.402, 0.386, 0.273, 0.09, 0.0, 0.0]
+const LEFT_WAY: [f32; 26] = [0.0, 0.045, 0.20, 0.377, 0.58, 0.745, 0.883, 0.961, 1.0, 0.979, 0.80, 0.46, 0.235, 0.195, 0.20, 0.218, 0.23, 0.234, 0.234, 0.234, 0.234, 0.225, 0.136, 0.035, 0.0, 0.0]
+/// A smooth line through the points; the end runs on into the beginning.
+fn follow(way: [f32], at: f32) -> f32 {
+    let f = at.clamp(0.0, 49.99) * 0.5
+    let i = f.to_u64()
+    let t = f - i.to_f32()
+    let a = way[(i + 24) % 25]
+    let b = way[i]
+    let c = way[i + 1]
+    let d = way[(i + 2) % 25]
+    (b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))).clamp(0.0, 1.0)
+}
+
+const BRIM: f32 = 1.15
+const SQUEEZED: f32 = 16.5
+const SPRUNG: f32 = 28.0
+const KICKED: f32 = 41.5
+
+/// Where in those fifty pictures a moment of the heartbeat falls. A beat starts at the first heart
+/// sound. Springing back and the push of the atria take about as long at any speed, so a faster
+/// heart mostly loses its rest.
+pub fn stage(beat: f32, bpm: f32) -> f32 {
+    let whole = 60.0 / bpm
+    let t = (beat - beat.floor()) * whole
+    let end = systole(bpm) * whole
+    // Even then the one flows over into the other, without a jerk.
+    let tight = ((whole - end - 0.040) / (0.188 + 0.139)).min(1.0)
+    let back = end + 0.188 * tight
+    let kick = whole - 0.139 * tight
+    if t < end { SQUEEZED * t / end }
+    else if t < back { SQUEEZED + (SPRUNG - SQUEEZED) * (t - end) / (back - end) }
+    else if t < kick { SPRUNG + (KICKED - SPRUNG) * (t - back) / (kick - back) }
+    else { (KICKED + (50.0 - KICKED) * (t - kick) / (whole - kick)).min(49.99) }
+}
+
+/// The pose at a place in the beat.
+pub fn shape(at: f32) -> Pose {
+    Pose {
+        pull: follow(RIGHT_WAY, at),
+        squeeze: follow(LEFT_WAY, at),
+        // Two fifths of the wringing is gone before the blood pours in.
+        wring: smooth(0.0, SQUEEZED, at) * (1.0 - smooth(15.5, 26.0, at)),
+        // While the valves are shut and pulled down, the atria fill to the brim.
+        atria: smooth(42.0, 48.0, at) + (if at < 7.0 { 1.0 - smooth(0.0, 7.0, at) } else { 0.0 }) - BRIM * ((follow(RIGHT_WAY, at) - 0.42) / 0.58).max(0.0),
+        // The valves to the arteries open some 50 ms after the squeeze begins.
+        swell: smooth(2.8, 10.5, at) * (1.0 - smooth(13.0, 50.0, at)),
+        at,
+    }
+}
+pub fn pose(beat: f32, bpm: f32) -> Pose { shape(stage(beat, bpm)) }
+
+/// The moments that are pictured, close together where the heart moves fast.
+pub const MOMENTS: [f32; 16] = [0.0, 3.5, 7.0, 10.0, 13.0, 16.5, 19.0, 20.5, 22.0, 23.5, 25.5, 28.0, 42.0, 44.0, 45.7, 47.5]
+/// The order in which they are made, so that a few of them already cover the whole beat.
+pub const ORDER: [u64; 16] = [0, 5, 11, 8, 2, 13, 7, 3, 1, 14, 4, 9, 12, 6, 10, 15]
+
+/// The two finished pictures around a place in the beat, and how far it is from the first to the second.
+pub fn around_beat(arts: [Art], at: f32) -> (u64, u64, f32) {
+    let n = arts.len()
+    let before: u64 = 99
+    let after: u64 = 99
+    let gone: f32 = 99.0
+    let left: f32 = 99.0
+    for i in 0..n {
+        if arts[i].w == 0 { continue }
+        let m = arts[i].pose.at
+        let d = if at >= m { at - m } else { at - m + 50.0 }
+        let e = if m > at { m - at } else { m - at + 50.0 }
+        if d < gone { gone = d; before = i }
+        if e < left { left = e; after = i }
+    }
+    if before == 99 { return (0, 0, 0.0) }
+    (before, after, if before == after { 0.0 } else { gone / (gone + left) })
+}
+
+fn bell(x: f32, y: f32, cx: f32, cy: f32, r: f32) -> f32 {
+    let d = ((x - cx) * (x - cx) + (y - cy) * (y - cy)) / (r * r)
+    if d >= 1.0 { 0.0 } else { (1.0 - d) * (1.0 - d) }
+}
+
+/// The long axis of the heart lies this deep.
+pub const AXIS_Z: f32 = -0.02
+
+/// Where in the resting heart to find what is now at (x, y, z): (x, y, z) + (u, v, w) times depth.
+@derive(Copy) pub struct Ray { x: f32, y: f32, z: f32, u: f32, v: f32, w: f32 }
+
+/// The movement of the heart, backwards: from now to rest.
+///
+/// Measured in healthy people: with every beat the valves between atria and ventricles are pulled
+/// towards the tip, by 14 to 16 mm on the left and 23 to 24 mm on the right, while the tip stays
+/// put. That way runs down, to the person's left and forwards. The whole heart shrinks by only
+/// some 8 percent, mostly halfway down on the left, and tip and base wring 13 and 7 degrees in
+/// opposite ways.
+pub fn warp(p: Pose, x: f32, y: f32) -> Ray {
+    // Along the axis from base to tip: 0 in the groove, 1 at the tip, negative over the atria.
+    let along = (x - 0.10) * 0.37 + (y + 0.34) * 0.93
+    let across = (x - 0.10) * 0.93 - (y + 0.34) * 0.37
+    let down = (1.0 - smooth(-0.10, 1.05, along)) * smooth(-0.72, 0.16, along) * 1.08
+    let right = smooth(0.18, -0.42, across)
+    let slide = (0.400 * p.pull * right + 0.255 * p.squeeze * (1.0 - right)) * down * smooth(1.04, 0.50, across.abs())
+    // The walls draw in around the axis, halfway down and most of all on the left.
+    let mid = smooth(-0.05, 0.40, along) * smooth(1.15, 0.60, along) * p.squeeze * smooth(1.10, 0.60, across.abs())
+    let wide = 1.0 + (if across > 0.0 { 0.130 } else { 0.060 }) * mid
+    let deep = 1.0 + 0.070 * mid
+    // Seen from the front, the tip turns to our left and the base to our right.
+    let turn = (0.227 * smooth(0.40, 0.95, along) - 0.122 * smooth(0.50, 0.0, along) * smooth(-0.35, 0.0, along)) * p.wring * smooth(1.10, 0.60, across.abs())
+    let (c, s) = (turn.cos(), turn.sin())
+    // Depth now, measured from the axis: z - lift.
+    let lift = 0.423 * slide + AXIS_Z
+    let side0 = across * (c * wide - 1.0) - s * deep * lift
+    let side1 = s * deep
+    let r = Ray {
+        x: x - 0.335 * slide + 0.93 * side0, y: y - 0.843 * slide - 0.37 * side0, z: AXIS_Z - s * across * wide - c * deep * lift,
+        u: 0.93 * side1, v: -0.37 * side1, w: c * deep,
+    }
+    // The atria tighten towards their own middle, ears and all.
+    if p.atria != 0.0 {
+        for (cx, cy, cz, far, tight, full) in [(-0.56f32, -0.22f32, -0.07f32, 0.62f32, 0.24f32, 0.25f32), (-0.30, -0.52, 0.17, 0.32, 0.16, 0.05), (0.58, -0.34, -0.04, 0.36, 0.22, 0.12)] {
+            let g = (if p.atria > 0.0 { tight } else { full }) * p.atria * bell(x, y, cx, cy, far)
+            r.x += (r.x - cx) * g
+            r.y += (r.y - cy) * g
+            r.z += (r.z - cz) * g
+            r.u *= 1.0 + g
+            r.v *= 1.0 + g
+            r.w *= 1.0 + g
+        }
+    }
+    r
+}
+
+/// The same for the surface that faces us: where in a resting picture to look for what is now at
+/// (x, y). Serves the tissue around the heart and the short way between two pictures.
+pub fn bend(p: Pose, x: f32, y: f32) -> (f32, f32) {
+    let across = (x - 0.10) * 0.93 - (y + 0.34) * 0.37
+    let z = AXIS_Z + 0.34 * (1.0 - across * across / 0.36).max(0.0).sqrt()
+    let r = warp(p, x, y)
+    let g = 0.140 * p.swell * bell(x, y, 0.06, -0.80, 0.62)
+    (r.x + r.u * z - (x - 0.06) * g, r.y + r.v * z - (y + 0.80) * g)
+}
+
+/// The bend around one heart, worked out beforehand for every eighth pixel of the picture. Each
+/// movement drags every spot in a fixed direction, so a pose is just a sum of five of them.
+pub struct Drag { left: u64, top: u64, wide: u64, tall: u64, v: Vec<f32> }
+pub fn Drag.none() -> Drag { Drag { left: 0, top: 0, wide: 0, tall: 0, v: [] } }
+
+/// `x`, `y` and `s` are the place and the size of the heart in pixels.
+pub fn Drag.new(x: f32, y: f32, s: f32, w: u64, h: u64) -> Drag {
+    let left = ((x - LEFT * s) / 8.0 - 2.0).max(0.0).to_u64()
+    let right = std.num.min(((x + RIGHT * s) / 8.0 + 4.0).max(0.0).to_u64(), w / 8 + 2)
+    let top = ((y - TOP * s) / 4.0 - 1.0).max(0.0).to_u64()
+    let bottom = std.num.min(((y + BOTTOM * s) / 4.0 + 3.0).max(0.0).to_u64(), h / 4 + 2)
+    let d = Drag { left, top, wide: right - left, tall: bottom - top, v: [] }
+    let moves = [Pose { pull: 1.0 }, Pose { squeeze: 1.0 }, Pose { wring: 1.0 }, Pose { atria: 1.0 }, Pose { swell: 1.0 }]
+    for j in top..bottom {
+        for i in left..right {
+            let u = (i.to_f32() * 8.0 - x) / s
+            let v = (j.to_f32() * 4.0 - y) / s
+            for p in moves { let (a, b) = bend(p, u, v); d.v.push((u - a) * s); d.v.push((v - b) * s) }
+            // How much of it the body around the heart feels.
+            d.v.push(1.0 - smooth(0.80, 1.04, std.f32.hypot(u, v + 0.04)))
+            d.v.push(0.0)
+        }
+    }
+    d
+}
+
+/// How far a pose drags the pixel column `x` (in eights) at row `y`, and how much of that the body
+/// around the heart follows. Nothing outside the reach of the heart.
+@inline pub fn Drag.at(d: Drag, p: Pose, i: u64, y: f32) -> (f32, f32, f32) {
+    let fy = y * 0.25 - d.top.to_f32()
+    if i < d.left || i >= d.left + d.wide || !(fy >= 0.0) || fy >= (d.tall - 1).to_f32() { return (0.0, 0.0, 0.0) }
+    let j = fy.to_u64()
+    let t = fy - j.to_f32()
+    let at = (j * d.wide + i - d.left) * 12
+    let q = d.v[at..at + 12]
+    let r = d.v[at + d.wide * 12..at + d.wide * 12 + 12]
+    let ax = q[0] * p.pull + q[2] * p.squeeze + q[4] * p.wring + q[6] * p.atria + q[8] * p.swell
+    let ay = q[1] * p.pull + q[3] * p.squeeze + q[5] * p.wring + q[7] * p.atria + q[9] * p.swell
+    let bx = r[0] * p.pull + r[2] * p.squeeze + r[4] * p.wring + r[6] * p.atria + r[8] * p.swell
+    let by = r[1] * p.pull + r[3] * p.squeeze + r[5] * p.wring + r[7] * p.atria + r[9] * p.swell
+    (ax + (bx - ax) * t, ay + (by - ay) * t, q[10] + (r[10] - q[10]) * t)
+}
+
+/// How the body around the heart is dragged along: the same bend, dying out where cells may stand.
+pub fn tug(p: Pose, x: f32, y: f32) -> (f32, f32) {
+    let far = std.f32.hypot(x, y + 0.04)
+    if far > 1.04 { return (0.0, 0.0) }
+    let (qx, qy) = bend(p, x, y)
+    let k = 1.0 - smooth(0.80, 1.04, far)
+    ((x - qx) * k, (y - qy) * k)
+}

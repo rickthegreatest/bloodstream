@@ -50,7 +50,7 @@ pub fn foe_says(kind: u64) -> str {
     match kind {
         COCCUS => "COMES IN CROWDS"
         ROD => "FAST SWIMMER"
-        VIRUS => "BREEDS INSIDE RED BLOOD CELLS"
+        VIRUS => "TURNS CELLS INTO VIRUS FACTORIES"
         SICK => "KILL IT BEFORE IT BURSTS"
         SPIRAL => "CORKSCREWS THROUGH CLOTS"
         SPORE => "PUTS YOUR CELLS TO SLEEP"
@@ -278,9 +278,13 @@ const PLAN: [str; 60] = [
     "C12:3", "V10:3", "R16:2", "V16:2 C14:2@6", "F4:8 V12:2@8", "S8:4 R14:2+@8", "V22:2*", "L4:8 C24:1@6", "W12:2/0 W12:2/1@8", "P1:4 V14:3@10",
     "R36:1 S8:4@6", "F8:4 V20:2+@6", "L7:6 R20:2@8", "C44:1! S10:4@10", "V36:1* F6:6@10", "W18:2/0 W18:2/1@6 L5:8@14", "S22:2+ C30:1@10", "L9:4* V24:2@8", "F12:3! R44:1@8 S12:3@16", "T1:4 V30:2@8 L6:8@14 S14:4@22",
 
-    "R14:3", "C28:1", "V18:2 S4:8@6", "F6:6 C20:1@6", "R32:1+", "L6:6 V18:2@6", "W12:2/0 W12:2/1@4 W12:2/2@8", "S16:3 F6:6@8", "V34:1* R20:2@8", "P1:4/1 L5:8@6 C30:1@12",
+    "R14:3", "C28:1", "V18:2 S4:8@6", "F6:6 C20:1@6", "R32:1+", "L6:6 V18:2@6", "W12:2/0 W12:2/1@4 W8:2/2@8", "S16:3 F6:6@8", "V34:1* R20:2@8", "P1:4/1 L5:8@6 C30:1@12",
     "F10:4! S12:3@8", "R50:1 L7:6@8", "V40:1+ F8:6@10", "W18:2/0 W18:2/1@4 W18:2/2@8", "L12:4 C50:1*@8", "S28:2! V30:2@10", "P2:32 F10:4@8", "L12:3+ R50:1@8", "F14:3* W20:2/0@8 W20:2/2@14 S20:2!@20", "T1:4/0 P1:4/1@10 L10:6@12 V40:1@22 R40:1@30",
 ]
+
+/// How many of its ways in the infection has found by wave `n`. At the heart it starts in the two
+/// veins from the arms and the head, then comes up from below, and at last through the lungs.
+pub fn ways(map: u64, n: u64) -> u64 { if map < 2 { 9 } else if n < 6 { 2 } else if n < 11 { 3 } else { 4 } }
 
 pub fn wave(map: u64, n: u64) -> Vec<Group> {
     // Endless waves borrow from every map and pile on traits.
@@ -321,7 +325,7 @@ fn read(code: [u8]) -> Vec<Group> {
 /// Invaders toughen as an infection wears on, and without end after the last wave.
 pub fn toughness(map: u64, n: u64) -> f32 {
     let u = (std.num.min(n, WAVES) - 1).to_f32()
-    let base = match map { 0 => 1.0 + u * 0.16 + u * u * 0.032, 1 => 1.2 + u * 0.24 + u * u * 0.056, _ => 1.1 + u * 0.25 + u * u * 0.062 }
+    let base = match map { 0 => 1.0 + u * 0.16 + u * u * 0.032, 1 => 1.2 + u * 0.23 + u * u * 0.053, _ => 1.1 + u * 0.20 + u * u * 0.042 }
     if n > WAVES { base * std.f32.exp2((n - WAVES).to_f32() * 0.17) } else { base }
 }
 /// Bosses are already big; they grow more slowly.

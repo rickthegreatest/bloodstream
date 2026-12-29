@@ -20,7 +20,8 @@ test "every vessel leads to the heart" {
             let hops: u64 = 0
             while m.edges[at].a >= 0 { at = m.edges[at].a.to_u64(); hops += 1; assert hops < 9 }
             let n = m.at(at, m.edges[at].len)
-            assert std.f32.hypot(n.x - m.heart.x, n.y - m.heart.y) < 80.0
+            // Into the heart, or where it is not in the picture, out of the picture towards it.
+            if m.beats() { assert std.f32.hypot(n.x - m.heart.x, n.y - m.heart.y) < m.size } else { assert n.x > 1320.0 }
         }
         for e in m.edges {
             for to in [e.a, e.b] {
@@ -34,12 +35,95 @@ test "every vessel leads to the heart" {
     }
 }
 
+test "blood runs to the heart in every vessel, and veins there only ever join" {
+    for w in 0..bloodstream.map.MAPS {
+        let m = bloodstream.map.Map.new(w)
+        assert m.beats() == (w == 2)
+        for i in 0..m.edges.len() {
+            let e = m.edges[i]
+            // With the stream the heart comes nearer at every step, and its pulse is felt sooner.
+            for k in 1..e.count {
+                assert m.nodes[e.first + k].left < m.nodes[e.first + k - 1].left
+                assert m.nodes[e.first + k].arc < m.nodes[e.first + k - 1].arc
+            }
+            // Only at the elbow does a vein really part in two.
+            assert (e.b >= 0) == (w == 0 && i == 0)
+        }
+        // And that is the way the cells go: more of them on average, whatever the beat does.
+        let g = Game.new(w, 5)
+        let gone: f32 = 0.0
+        for _ in 0..600u64 {
+            let was: Vec<(u64, f32)> = []
+            for r in g.flow.reds { was.push((r.e, r.s)) }
+            g.step(1.0 / 60.0)
+            for i in 0..was.len() { if g.flow.reds[i].e == was[i].0 && g.flow.reds[i].s > 30.0 { gone += g.flow.reds[i].s - was[i].1 } }
+        }
+        assert gone > 100000.0
+        // So far from the heart nothing of its little push back is left.
+        if w == 0 { for n in m.nodes { for i in 0..50u64 { assert bloodstream.flow.surge(i.to_f32() * 0.02, n.arc) >= 0.0 } } }
+    }
+}
+
+test "no blood cell is ever pushed out of its vein" {
+    for m in 0..3u64 {
+        let g = Game.new(m, 9)
+        // Blows all along the veins, harder than any fight.
+        for i in 0..240u64 {
+            let n = g.map.nodes[(i * 37) % g.map.nodes.len()]
+            g.flow.shove(n.x, n.y, 60.0, 900.0)
+            g.step(1.0 / 60.0)
+            if i % 12 == 0 { for k in 0..g.flow.reds.len() / 8 { let r = g.flow.reds[k * 8 + i % 8]; if r.x > 0.0 && r.x < 1280.0 { assert g.map.wall(r.x, r.y) < 0.5 } } }
+        }
+    }
+}
+
+test "valves shut on time and hold blood and invaders up" {
+    // Filmed: 0.27 s opening, 0.65 open, 0.41 closing, 0.45 shut.
+    let open: f32 = 0.0
+    let shut: f32 = 0.0
+    for i in 0..3000u64 {
+        let v = bloodstream.flow.gate(i.to_f32() * 0.001, 0.0)
+        if v > 0.999 { open += 1.78 / 3000.0 }
+        if v < 0.001 { shut += 1.78 / 3000.0 }
+    }
+    assert (open - 0.65).abs() < 0.04 && (shut - 0.45).abs() < 0.04
+    let g = Game.new(0, 5)
+    assert g.map.valves.len() == 10
+    assert bloodstream.map.Map.new(1).valves.is_empty() && bloodstream.map.Map.new(2).valves.is_empty()
+    let _ = g.next_wave()
+    let through: u64 = 0
+    let waited: u64 = 0
+    for _ in 0..60 * 40 {
+        let was: Vec<(u64, f32)> = []
+        for r in g.flow.reds { was.push((r.e, r.s)) }
+        let foes: Vec<(u32, u64, f32)> = []
+        for f in g.foes { foes.push((f.id, f.e, f.s)) }
+        g.step(1.0 / 60.0)
+        g.pings.clear()
+        for k in 0..g.map.valves.len() {
+            let v = g.map.valves[k]
+            for i in 0..was.len() {
+                if was[i].0 != v.e || g.flow.reds[i].e != v.e { continue }
+                let past = was[i].1 < v.s && g.flow.reds[i].s >= v.s
+                if g.gates[k] <= 0.0 { assert !past } else if past { through += 1 }
+            }
+            for q in foes { for f in g.foes { if f.id == q.0 && q.1 == v.e && f.e == v.e && g.gates[k] <= 0.0 && q.2 < v.s && q.2 > v.s - 50.0 { assert f.s < v.s; waited += 1 } } }
+        }
+    }
+    assert through > 500 && waited > 60
+}
+
 test "the pulse pushes hard and rests but keeps its average" {
-    let sum: f32 = 0.0
-    for i in 0..1000u64 { sum += bloodstream.flow.surge(i.to_f32() / 1000.0) }
-    assert (sum / 1000.0 - 1.0).abs() < 0.01
-    assert bloodstream.flow.surge(0.02) > 2.0
-    assert bloodstream.flow.surge(0.95) < 0.6
+    for away in [0.0f32, 1.0, 3.0] {
+        let sum: f32 = 0.0
+        for i in 0..1000u64 { sum += bloodstream.flow.surge(i.to_f32() / 1000.0, away) }
+        assert (sum / 1000.0 - 1.0).abs() < 0.01
+    }
+    // Two surges of 46 and 27 cm/s, then a little back while the atrium squeezes.
+    let one = bloodstream.flow.surge(0.18, 0.0)
+    let two = bloodstream.flow.surge(0.54, 0.0)
+    assert one > 2.0 && (two / one - 0.60).abs() < 0.05
+    assert bloodstream.flow.surge(0.94, 0.0) < 0.0 && bloodstream.flow.surge(0.94, 3.0) > bloodstream.flow.surge(0.94, 0.0)
 }
 
 test "a body with no defenders dies" {
@@ -53,7 +137,8 @@ test "cells need energy, tissue and room" {
     let g = Game.new(0, 3)
     let had = g.energy
     assert !g.place(0, g.map.nodes[40].x, g.map.nodes[40].y)
-    assert !g.place(0, g.map.heart.x, g.map.heart.y)
+    let last = Game.new(2, 3)
+    assert !last.place(0, last.map.heart.x, last.map.heart.y)
     assert g.energy == had
     assert g.place(0, 240.0, 230.0)
     assert !g.place(0, 250.0, 236.0)
@@ -310,4 +395,145 @@ test "endless goes on after the win" {
     g.go_endless()
     assert g.state == REST && g.can_call() && g.next_wave()
     assert g.wave == bloodstream.cast.WAVES + 1 && !g.due.is_empty()
+}
+
+/// Strands of every net on a map with cells of `kind` spread along all the vessels.
+fn netted(which: u64, kind: u64) -> Game {
+    let g = Game.crowd(which, 4, 40)
+    for i in 0..2200u64 {
+        g.energy = 99999.0
+        let x = 40.0 + (i % 55).to_f32() * 22.0
+        let y = 60.0 + (i / 55).to_f32() * 14.0
+        if g.map.wall(x, y) < 34.0 && g.refuse(x, y) is .None { let _ = g.place(kind, x, y) }
+    }
+    for i in 0..g.guards.len() { g.energy = 99999.0; let _ = g.raise(i, 0); g.energy = 99999.0; let _ = g.raise(i, 1) }
+    g
+}
+
+test "every thread of a net runs from wall to wall, also at crossings" {
+    for m in 0..3u64 {
+        let g = netted(m, bloodstream.cast.PLATE)
+        assert g.guards.len() > 25 && g.nets.len() > 200
+        for n in g.nets {
+            assert g.map.wall(n.x0, n.y0).abs() < 4.0 && g.map.wall(n.x1, n.y1).abs() < 4.0
+            assert g.map.wall((n.x0 + n.x1) * 0.5, (n.y0 + n.y1) * 0.5) < -2.0
+        }
+    }
+}
+
+test "a net covers all the blood that its cell slows" {
+    for m in 0..3u64 {
+        let g = netted(m, bloodstream.cast.PLATE)
+        let blood: u64 = 0
+        let bare: u64 = 0
+        for t in g.guards {
+            for v in g.map.edges {
+                for k in 0..v.count {
+                    let n = g.map.nodes[v.first + k]
+                    if k % 4 != 0 || k.to_f32() * bloodstream.map.STEP > v.mouth - 20.0 || gap(n.x, n.y, t.x, t.y) > t.stat.range * 0.85 || gap(n.x, n.y, g.map.heart.x, g.map.heart.y) < 100.0 { continue }
+                    blood += 1
+                    let least: f32 = 1.0e9
+                    for s in g.nets { if s.id == t.id { for u in [0.2f32, 0.35, 0.5, 0.65, 0.8] { least = least.min(gap(n.x, n.y, s.x0 + (s.x1 - s.x0) * u, s.y0 + (s.y1 - s.y0) * u)) } } }
+                    if least > 32.0 { bare += 1 }
+                }
+            }
+        }
+        assert blood > 300
+        assert bare * 50 <= blood
+    }
+}
+
+test "nets go when their cell goes, and change when it grows" {
+    let g = lab([2, 0])
+    assert !g.nets.is_empty()
+    let reach = g.nets[0].reach
+    assert reach == g.guards[0].stat.range
+    let was = g.nets.len()
+    g.retune()
+    assert g.nets.len() == was
+    assert g.fuse(0, 1)
+    assert g.nets.is_empty()
+}
+
+test "a pair is ready only when both are grown, and before that it is kin" {
+    let g = Game.crowd(0, 4, 40)
+    g.energy = 99999.0
+    assert g.place(0, 230.0, 230.0) && g.place(5, 274.0, 233.0) && g.place(0, 252.0, 272.0)
+    assert g.ready().is_empty() && g.kin(1).len() == 2 && g.kin(0) == [1u64]
+    assert g.raise(0, 0) && g.raise(0, 1)
+    assert g.ready().is_empty() && g.kin(0) == [1u64] && g.kin(1) == [0u64, 2]
+    assert g.raise(1, 0) && g.raise(1, 1)
+    assert g.ready() == [(0u64, 1u64)] && g.kin(0).is_empty() && g.kin(1) == [2u64]
+    assert g.raise(2, 0) && g.raise(2, 1)
+    // One cell may have two partners, but it fuses only once.
+    assert g.ready() == [(0u64, 1u64), (1, 2)]
+    assert g.fuse(0, 1)
+    assert g.ready().is_empty() && g.guards.len() == 2
+}
+
+test "the heart beats in the right order" {
+    for bpm in [70.0f32, 90.0, 120.0, 140.0] {
+        let end = bloodstream.heart.systole(bpm)
+        let top = bloodstream.heart.pose(end, bpm)
+        assert top.pull > 0.98 && top.atria < 0.01
+        // The wringing springs back before the valve plane does.
+        let after = bloodstream.heart.pose(end + 0.060 * bpm / 60.0, bpm)
+        assert after.wring < 0.65 && after.wring < after.pull - 0.15
+        // The atria do the last part, just before the next beat.
+        let before = bloodstream.heart.pose(1.0 - 0.115 * bpm / 60.0, bpm)
+        assert before.pull > 0.20 && before.pull < 0.75 && before.atria < 0.1
+        assert bloodstream.heart.pose(0.985, bpm).atria > 0.9
+        // No jumps, also not from one beat into the next.
+        let was = bloodstream.heart.pose(0.0, bpm)
+        for i in 1..=600u64 {
+            let p = bloodstream.heart.pose(i.to_f32() / 600.0, bpm)
+            for d in [p.pull - was.pull, p.squeeze - was.squeeze, p.wring - was.wring, p.atria - was.atria, p.swell - was.swell] { assert d.abs() < 0.10 }
+            was = p
+        }
+    }
+    // A faster heart rests less.
+    assert bloodstream.heart.systole(120.0) > bloodstream.heart.systole(75.0)
+}
+
+test "the bent heart never folds and moves as far as measured" {
+    let p = bloodstream.heart.pose(bloodstream.heart.systole(80.0), 80.0)
+    for j in 0..110u64 {
+        for i in 0..88u64 {
+            let x = -1.08 + i.to_f32() * 0.0245
+            let y = -1.70 + j.to_f32() * 0.0245
+            let (ax, ay) = bloodstream.heart.bend(p, x, y)
+            let (bx, by) = bloodstream.heart.bend(p, x + 0.02, y)
+            let (cx, cy) = bloodstream.heart.bend(p, x, y + 0.02)
+            assert (bx - ax) * (cy - ay) - (by - ay) * (cx - ax) > 0.0
+        }
+    }
+    // One unit is 59 mm: some 24 mm on the right side of the heart, some 15 on the left.
+    let (x0, y0) = bloodstream.heart.bend(p, -0.26, 0.05)
+    let right = std.f32.hypot(-0.26 - x0, 0.05 - y0) * 59.0
+    let (x1, y1) = bloodstream.heart.bend(p, 0.42, -0.24)
+    let left = std.f32.hypot(0.42 - x1, -0.24 - y1) * 59.0
+    assert right > 17.0 && right < 26.0
+    assert left > 11.0 && left < 18.0 && left < right
+    // The tip stays where it is.
+    let (x2, y2) = bloodstream.heart.bend(p, 0.50, 0.70)
+    assert std.f32.hypot(0.50 - x2, 0.70 - y2) * 59.0 < 5.0
+}
+
+test "cells never stand on the heart or on ground that moves" {
+    for m in 0..3u64 {
+        if !bloodstream.map.Map.new(m).beats() { continue }
+        let g = Game.crowd(m, 3, 0)
+        let bits = bloodstream.heart.sculpture(m)
+        let p = bloodstream.heart.pose(bloodstream.heart.systole(g.bpm), g.bpm)
+        for i in 0..5200u64 {
+            let x = 40.0 + (i % 80).to_f32() * 15.0
+            let y = 60.0 + (i / 80).to_f32() * 9.0
+            if g.refuse(x, y) is .Some(_) { continue }
+            let hx = (x - g.map.heart.x) / g.map.size
+            let hy = (y - g.map.heart.y) / g.map.size
+            let (tx, ty) = bloodstream.heart.tug(p, hx, hy)
+            assert std.f32.hypot(tx, ty) * g.map.size < 1.5
+            assert bloodstream.heart.lie(bits, hx, hy).edge * g.map.size > 6.0
+        }
+    }
 }

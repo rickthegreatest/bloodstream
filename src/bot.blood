@@ -2,7 +2,7 @@
 namespace bloodstream.bot
 
 @derive(Copy) struct Spot { x: f32, y: f32, near: f32, wide: f32, left: f32 }
-pub struct Bot { spots: Vec<Spot>, turn: u64, last: u64, style: u64, pair: u64, mate: u32 }
+pub struct Bot { spots: Vec<Spot>, turn: u64, last: u64, style: u64, pair: u64, mate: u32, ways: u64 }
 
 pub const CASUAL: u64 = 0
 pub const CLEVER: u64 = 1
@@ -12,7 +12,10 @@ pub const BANKER: u64 = 2
 pub const THRIFTY: u64 = 3
 /// 10 + a kind buys only that kind; 100 + a fused kind builds only that fusion.
 pub fn Bot.new(g: bloodstream.game.Game, style: u64) -> Bot {
-    let b = Bot { spots: [], turn: 0, last: 0, style, pair: 0, mate: 0u32 }
+    let b = Bot { spots: [], turn: 0, last: 0, style, pair: 0, mate: 0u32, ways: 0 }
+    // Vessels that no invader uses need no guarding.
+    let lanes: Vec<bloodstream.map.Node> = []
+    for e in g.map.edges { if !e.calm { for i in 0..e.count { lanes.push(g.map.nodes[e.first + i]) } } }
     let y: f32 = 40.0
     while y < bloodstream.game.FLOOR - 16.0 {
         let x: f32 = 40.0
@@ -21,7 +24,7 @@ pub fn Bot.new(g: bloodstream.game.Game, style: u64) -> Bot {
                 let near: f32 = 0.0
                 let wide: f32 = 0.0
                 let left: f32 = 0.0
-                for n in g.map.nodes {
+                for n in lanes {
                     if n.x < 20.0 || n.y < 10.0 { continue }
                     let d = std.f32.hypot(n.x - x, n.y - y)
                     if d < 105.0 { near += 1.0; left += n.left }
@@ -34,6 +37,51 @@ pub fn Bot.new(g: bloodstream.game.Game, style: u64) -> Bot {
         y += 18.0
     }
     b
+}
+
+/// Looks where the next wave comes from, as the marks in the veins tell a player, and counts how
+/// much of that every spot can reach. Clever players care most for the way they guard least.
+fn Bot.look(mut b: Bot, g: bloodstream.game.Game) {
+    let n = g.ways(g.wave + 2)
+    let clever = b.style != CASUAL && (b.style < 10 || b.style >= 100)
+    if !clever && n == b.ways { return }
+    b.ways = n
+    let weight = Vec.filled<f32>(g.map.edges.len(), 0.0)
+    let paths: Vec<Vec<u64>> = []
+    let cover: Vec<f32> = []
+    for d in 0..n {
+        let path: Vec<u64> = [g.map.entries[d]]
+        let k: u64 = 0
+        while k < path.len() {
+            let e = g.map.edges[path[k]]
+            for to in [e.a, e.b] { if to >= 0 && !path.contains(to.to_u64()) { path.push(to.to_u64()) } }
+            k += 1
+        }
+        let sum: f32 = 0.0
+        for at in path {
+            let e = g.map.edges[at]
+            for i in 0..e.count / 4 { let p = g.map.nodes[e.first + i * 4]; for t in g.guards { if std.f32.hypot(p.x - t.x, p.y - t.y) < t.stat.range { sum += (t.level * t.level).to_f32() } } }
+        }
+        paths.push(path)
+        cover.push(sum + 20.0)
+    }
+    let least: f32 = 1.0e9
+    for c in cover { least = least.min(c) }
+    for d in 0..n { for at in paths[d] { if clever { weight[at] += least / cover[d] } else { weight[at] = 1.0 } } }
+    for s in mut b.spots { s.near = 0.0; s.wide = 0.0 }
+    for at in 0..weight.len() {
+        if weight[at] <= 0.0 { continue }
+        let e = g.map.edges[at]
+        for i in 0..e.count / 2 {
+            let p = g.map.nodes[e.first + i * 2]
+            if p.x < 20.0 || p.x > 1260.0 || p.y < 10.0 { continue }
+            for s in mut b.spots {
+                let d = (p.x - s.x) * (p.x - s.x) + (p.y - s.y) * (p.y - s.y)
+                if d < 105.0 * 105.0 { s.near += weight[at] * 2.0 }
+                if d < 240.0 * 240.0 { s.wide += weight[at] * 2.0 }
+            }
+        }
+    }
 }
 
 const PLAN: [u64; 18] = [0, 0, 1, 3, 0, 2, 4, 5, 1, 6, 3, 0, 5, 2, 4, 3, 5, 1]
@@ -138,7 +186,8 @@ fn Bot.scheme(mut b: Bot, mut g: bloodstream.game.Game) {
 }
 
 /// Places a cell at the best free spot within `r` of a point (or anywhere).
-pub fn Bot.put(b: Bot, mut g: bloodstream.game.Game, want: u64, x: f32, y: f32, r: f32) -> bool {
+pub fn Bot.put(mut b: Bot, mut g: bloodstream.game.Game, want: u64, x: f32, y: f32, r: f32) -> bool {
+    if r > 9000.0 { b.look(g) }
     let q = bloodstream.cast.stat(want, 1, 0)
     let top: f32 = -1.0
     let at: u64 = 0

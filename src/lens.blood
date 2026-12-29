@@ -1,0 +1,130 @@
+/// A film camera over the finished world: it looks at one part of a large picture, tilts, turns
+/// and keeps only a band in focus. The game itself never uses it; its trailer does.
+namespace bloodstream.ink
+
+/// Looks at map point (x, y). `tilt` leans the map back, `focus` is the height on screen that stays
+/// sharp and `blur` how quickly the rest does not; `soft` blurs everything, `light` dims it.
+@derive(Copy) pub struct Lens { x: f32 = 640.0, y: f32 = 360.0, zoom: f32 = 1.0, turn: f32 = 0.0, tilt: f32 = 0.0, focus: f32 = 0.0, blur: f32 = 0.0, soft: f32 = 0.0, light: f32 = 1.0 }
+
+/// Paints the world as light, and two blurred copies of it for whatever is out of focus.
+pub fn Canvas.expose(mut c: Canvas) needs { std.tasks.Tasks } {
+    let mood = c.mood
+    let wide: Vec<f32> = []
+    for i in 0..128u64 { wide.push(swell(mood, i.to_f32() / 16.0)) }
+    paint(mut c.px, c.cmds, c.parts, c.arts, c.base, c.lean, wide, c.drag, mood, c.scale, c.strip, c.w, c.h, c.ox, c.oy)
+    halve(mut c.quarter, c.px, c.w, 4, 0.0, c.qw, 9)
+    soften(mut c.tall, mut c.haze, c.quarter, c.qw, c.qh, 1)
+    halve(mut c.eighth, c.haze, c.qw, 2, 0.0, c.ew, 9)
+    soften(mut c.etall, mut c.far, c.eighth, c.ew, c.eh, 2)
+}
+
+/// Films `world` through a lens, draws this canvas's own shapes over it and finishes the picture.
+pub fn Canvas.film(mut c: Canvas, world: Canvas, lens: Lens) needs { std.tasks.Tasks } {
+    let z = Sizes { w: world.w, h: world.h, qw: world.qw, qh: world.qh, ew: world.ew, eh: world.eh }
+    project(mut c.px, world.px, world.haze, world.far, z, world.ripples, lens, c.cmds, c.parts, c.base, c.lean, c.drag, c.mood, c.scale, c.strip, c.w, c.h)
+    c.print()
+}
+
+fn project(mut to: [f32], px: [f32], haze: [f32], far: [f32], z: Sizes, ripples: [Ripple], lens: Lens, cmds: [Cmd], parts: [Part], base: [f32], lean: [f32], drag: bloodstream.heart.Drag, mood: Mood, scale: f32, rows: u64, w: u64, h: u64) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut to, w * 3 * rows) { ix, mut out =>
+        look(px, haze, far, z, ripples, lens, ix, rows, w, mut out)
+        lay_shapes(cmds, parts, [], base, lean, [], drag, mood, scale, ix, rows, w, h, 0, 0, mut out)
+    }
+}
+
+/// One smooth sample of a picture stored as rows of red, green and blue.
+@inline fn taste(src: [f32], w: u64, h: u64, x: f32, y: f32) -> (f32, f32, f32) {
+    let fx = x.clamp(0.0, (w - 1).to_f32() - 0.01)
+    let fy = y.clamp(0.0, (h - 1).to_f32() - 0.01)
+    let x0 = fx.to_u64()
+    let y0 = fy.to_u64()
+    let u = fx - x0.to_f32()
+    let v = fy - y0.to_f32()
+    let a = y0 * w * 3 + x0
+    let b = a + w * 3
+    let p = (1.0 - u) * (1.0 - v)
+    let q = u * (1.0 - v)
+    let r = (1.0 - u) * v
+    let s = u * v
+    (src[a] * p + src[a + 1] * q + src[b] * r + src[b + 1] * s,
+     src[a + w] * p + src[a + w + 1] * q + src[b + w] * r + src[b + w + 1] * s,
+     src[a + w * 2] * p + src[a + w * 2 + 1] * q + src[b + w * 2] * r + src[b + w * 2 + 1] * s)
+}
+
+fn look(px: [f32], haze: [f32], far: [f32], z: Sizes, ripples: [Ripple], l: Lens, ix: u64, rows: u64, w: u64, mut out: [f32]) {
+    let n = out.len() / (w * 3)
+    if l.light <= 0.001 { for i in 0..out.len() { out[i] = 0.0 }; return }
+    let per = z.w.to_f32() / WIDE
+    let unit = WIDE / w.to_f32()
+    let ca = l.turn.cos()
+    let sa = l.turn.sin()
+    for j in 0..n {
+        let y = (ix * rows + j).to_f32()
+        let row = j * w * 3
+        for x in 0..w {
+            let r: f32 = 0.0
+            let g: f32 = 0.0
+            let b: f32 = 0.0
+            // The middle of the pixel decides how sharp it is.
+            let mu = (x.to_f32() + 0.5) * unit - WIDE * 0.5
+            let mv = (y + 0.5) * unit - WIDE * 0.28125
+            let rv = mu * sa + mv * ca
+            let soft = (l.soft + l.blur * ((rv - l.focus).abs() / 360.0 - 0.12).max(0.0)).clamp(0.0, 2.0)
+            if soft < 1.0 {
+                for s in 0..4u64 {
+                    let u = mu + ((s % 2).to_f32() * 0.5 - 0.25) * unit
+                    let v = mv + ((s / 2).to_f32() * 0.5 - 0.25) * unit
+                    let (sx, sy) = l.at(u, v, ca, sa)
+                    let (qx, qy) = bend(sx * per - 0.5, sy * per - 0.5, ripples)
+                    let (pr, pg, pb) = taste(px, z.w, z.h, qx, qy)
+                    r += pr * 0.25
+                    g += pg * 0.25
+                    b += pb * 0.25
+                }
+            }
+            if soft > 0.004 {
+                let (sx, sy) = l.at(mu, mv, ca, sa)
+                let near = taste(haze, z.qw, z.qh, sx * per * 0.25 - 0.5, sy * per * 0.25 - 0.5)
+                let k = soft.min(1.0)
+                r += (near.0 - r) * k
+                g += (near.1 - g) * k
+                b += (near.2 - b) * k
+                if soft > 1.0 {
+                    let wide = taste(far, z.ew, z.eh, sx * per * 0.125 - 0.5, sy * per * 0.125 - 0.5)
+                    let k = soft - 1.0
+                    r += (wide.0 - r) * k
+                    g += (wide.1 - g) * k
+                    b += (wide.2 - b) * k
+                }
+            }
+            out[row + x] = r * l.light
+            out[row + w + x] = g * l.light
+            out[row + w * 2 + x] = b * l.light
+        }
+    }
+}
+
+/// The map point behind a point on screen, measured from the middle of the picture.
+@inline fn Lens.at(l: Lens, u: f32, v: f32, ca: f32, sa: f32) -> (f32, f32) {
+    let ru = u * ca - v * sa
+    let rv = u * sa + v * ca
+    let d = l.zoom * (1.0 + l.tilt * rv / 360.0).max(0.2)
+    (l.x + ru / d, l.y + rv / d)
+}
+
+/// Shockwaves push the picture outwards, just as they do in the game.
+@inline fn bend(x: f32, y: f32, ripples: [Ripple]) -> (f32, f32) {
+    let bx = x
+    let by = y
+    for r in ripples {
+        let dx = x - r.x
+        let dy = y - r.y
+        let d = (dx * dx + dy * dy).sqrt().max(1.0)
+        let f = 1.0 - (d - r.r).abs() / r.width
+        if f <= 0.0 { continue }
+        let m = f * f * r.push / d
+        bx -= dx * m
+        by -= dy * m
+    }
+    (bx, by)
+}

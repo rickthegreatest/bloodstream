@@ -252,8 +252,9 @@ pub fn invader(mut k: bloodstream.ink.Canvas, f: bloodstream.game.Foe, t: f32) {
             let u = (f.timer / 5.0).clamp(0.0, 1.0)
             let throb = 1.0 + u * 0.45 + (clock * (5.0 + u * 16.0)).sin() * 0.05 * (1.0 + u)
             let q = r * throb
-            let sick = c(0.62, 0.05, 0.10).mix(c(0.16, 0.10, 0.55), u)
-            k.blob([bloodstream.ink.dot(x, y, q * 0.86), bloodstream.ink.dot(x + ca * q * 0.25, y + sa * q * 0.25, q * 0.8)], bloodstream.ink.Flesh { body: sick.mix(WHITE, hot * 0.6), rim: c(1.0, 0.22, 0.25).mix(c(0.4, 0.9, 1.4), u), edge: q * 0.4, halo: 0.3 + u * 0.7, reach: q })
+            // A white blood cell: viruses cannot multiply in red ones, which have no core.
+            let sick = c(0.46, 0.40, 0.55).mix(c(0.16, 0.10, 0.55), u)
+            k.blob([bloodstream.ink.dot(x, y, q * 0.86), bloodstream.ink.dot(x + ca * q * 0.25, y + sa * q * 0.25, q * 0.8)], bloodstream.ink.Flesh { body: sick.mix(WHITE, hot * 0.6), rim: c(0.95, 0.88, 1.05).mix(c(0.4, 0.9, 1.4), u), edge: q * 0.4, halo: 0.3 + u * 0.7, reach: q })
             for i in 0..5u64 {
                 let b = i.to_f32() * 1.2566 + clock * 1.9
                 k.gon(x + b.cos() * q * 0.44, y + b.sin() * q * 0.44, 1.2 + u * 2.6, 6.0, b, c(0.5, 1.1, 1.4), c(0.2, 0.6, 1.0), 0.35 + u * 0.65)
@@ -395,58 +396,77 @@ fn worms(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game) {
 
 // ---- the heart ---------------------------------------------------------------------------------
 
-/// One curved vessel on the heart, tapering to nothing.
-fn artery(mut k: bloodstream.ink.Canvas, x: f32, y: f32, s: f32, q: [f32], at: u64, ink: bloodstream.ink.Rgb) {
-    let n: u64 = 9
-    let px = x + q[at] * s
-    let py = y + q[at + 1] * s
-    let pr = q[at + 6] * s
-    for i in 1..=n {
-        let u = i.to_f32() / n.to_f32()
-        let v = 1.0 - u
-        let qx = x + (q[at] * v * v + q[at + 2] * 2.0 * u * v + q[at + 4] * u * u) * s
-        let qy = y + (q[at + 1] * v * v + q[at + 3] * 2.0 * u * v + q[at + 5] * u * u) * s
-        let qr = q[at + 6] * s * (1.0 - u * 0.80)
-        k.stroke(px, py, pr * 1.5, qx, qy, qr * 1.5, c(0.10, 0.0, 0.01), 0.20, s * 0.05)
-        k.stroke(px, py, pr * 0.62, qx, qy, qr * 0.62, ink, 0.62, 1.0)
-        px = qx
-        py = qy
-        pr = qr
+/// The heart, with its shadow on the tissue. `s` is its size, `health` runs from 1 down to 0.
+pub fn heart(mut k: bloodstream.ink.Canvas, x: f32, y: f32, s: f32, beat: f32, bpm: f32, health: f32) {
+    let pose = bloodstream.heart.pose(beat, bpm)
+    // It glows a little as the blood is pushed out, and calms down with it.
+    let push = pose.swell
+    k.light(x + s * 0.05, y, s * 1.25, c(1.0, 0.14, 0.08), 0.03 + push * 0.13)
+    let pale = (1.0 - health) * 0.62
+    k.heart(x, y, s, pose, pale, c(1.0, 1.0, 1.0).dim(1.0 + push * 0.10), c(0.045, 0.003, 0.002).dim(push * health))
+}
+
+/// Between waves, three chevrons drift in where the next one will come from, and faint red ones
+/// where the one after that finds a new way in.
+fn omens(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game, t: f32) {
+    if g.state != bloodstream.game.REST { return }
+    let doors = g.doors(g.wave + 1)
+    let later = g.ways(g.wave + 2)
+    for i in 0..doors.len() {
+        let soon = !doors[i]
+        if soon && (i >= later || i < g.ways(g.wave + 1)) { continue }
+        let e = g.map.entries[i]
+        for j in 0..3u64 {
+            let u = (t * 0.45 + j.to_f32() / 3.0) - (t * 0.45 + j.to_f32() / 3.0).floor()
+            let s = 84.0 + u * 74.0
+            let n = g.map.at(e, s)
+            let a = (u * 3.1416).sin() * (if soon { 0.5 } else { 0.75 })
+            let ink = if soon { c(1.5, 0.30, 0.20) } else { c(1.5, 1.05, 0.42) }
+            let w = n.r * 0.42
+            // The stream runs along (ny, -nx).
+            for side in [1.0f32, -1.0] { k.stroke(n.x + n.ny * 9.0, n.y - n.nx * 9.0, 2.0, n.x + n.nx * w * side, n.y + n.ny * w * side, 1.6, ink, a, 1.6) }
+        }
     }
 }
 
-pub fn heart(mut k: bloodstream.ink.Canvas, x: f32, y: f32, r: f32, thump: f32, health: f32, t: f32, rush: f32) {
-    let s = r * (1.0 + thump * thump * 0.13)
-    let body = c(0.34, 0.03, 0.09).mix(c(0.56, 0.032, 0.034), health).mix(c(1.1, 0.30, 0.06), rush * 0.5)
-    let rim = c(0.75, 0.20, 0.30).mix(c(1.10, 0.26, 0.18), health).mix(c(1.8, 1.0, 0.4), rush * 0.5)
-    k.stroke(x + 5.0, y + 10.0, s * 0.8, x + 2.0, y + s * 0.5, s * 0.5, c(0.0, 0.0, 0.0), 0.6, s * 0.7)
-    k.light(x, y, s * 2.7, c(1.0, 0.14, 0.08), 0.16 + thump * 0.26)
-    // Great vessels first, so the muscle overlaps them.
-    k.blob([
-        bloodstream.ink.limb(x - s * 0.02, y - s * 0.25, s * 0.20, x - s * 0.08, y - s * 0.92, s * 0.17),
-        bloodstream.ink.limb(x - s * 0.08, y - s * 0.92, s * 0.17, x + s * 0.34, y - s * 1.06, s * 0.15),
-    ], bloodstream.ink.Flesh { body: c(0.55, 0.08, 0.07), rim: c(1.2, 0.45, 0.35), edge: s * 0.10, melt: s * 0.12 })
-    k.blob([bloodstream.ink.limb(x + s * 0.18, y - s * 0.20, s * 0.17, x + s * 0.44, y - s * 0.84, s * 0.13)], bloodstream.ink.Flesh { body: c(0.10, 0.10, 0.36), rim: c(0.45, 0.45, 0.95), edge: s * 0.10 })
-    let squeeze = thump * s * 0.05
-    k.blob([
-        bloodstream.ink.dot(x - s * 0.40, y - s * 0.38 + squeeze, s * 0.36),
-        bloodstream.ink.dot(x + s * 0.40, y - s * 0.36 + squeeze, s * 0.34),
-        bloodstream.ink.limb(x - s * 0.14, y - s * 0.06, s * 0.60, x + s * 0.10, y + s * 0.62 - squeeze, s * 0.24),
-        bloodstream.ink.limb(x + s * 0.24, y - s * 0.02, s * 0.50, x + s * 0.12, y + s * 0.60 - squeeze, s * 0.22),
-    ], bloodstream.ink.Flesh { body, rim, edge: s * 0.20, halo: 0.16 + thump * 0.40, reach: s * 0.55, melt: s * 0.22 })
-    // Coronary arteries: soft grooves with a thin bright vessel in each.
-    let red = c(1.0, 0.16, 0.12).mix(c(1.7, 0.7, 0.4), thump * 0.5)
-    let runs = [
-        -0.30f32, -0.50, 0.02, -0.20, 0.13, 0.70, 0.034,
-        -0.13, -0.27, -0.26, 0.02, -0.46, 0.10, 0.020,
-        0.00, 0.02, -0.06, 0.26, -0.24, 0.42, 0.018,
-        0.02, 0.06, 0.22, 0.12, 0.34, 0.36, 0.020,
-        0.30, -0.56, 0.62, -0.20, 0.44, 0.16, 0.024,
-        0.52, -0.16, 0.38, -0.08, 0.28, -0.12, 0.014,
-    ]
-    for i in 0..6u64 { artery(mut k, x, y, s, runs, i * 7, red) }
-    k.light(x - s * 0.36, y - s * 0.42, s * 0.42, WHITE, 0.30 + thump * 0.2)
-    let _ = t
+/// Valves in the veins of the arm: two soft pockets against the wall. Blood on its way to the heart
+/// presses them aside, and their free edges flutter in the stream; when it wants to run back it
+/// fills them, and they close the vein.
+fn valves(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game) {
+    for i in 0..g.map.valves.len() {
+        let v = g.map.valves[i]
+        let open = g.gates[i]
+        let r = g.map.at(v.e, v.s).r
+        // Whoever is in between keeps it from shutting.
+        let wedge: f32 = 0.0
+        for f in g.foes { if f.e == v.e && !f.held && f.s > v.s - 34.0 && f.s < v.s + f.size { wedge = wedge.max(f.o.abs() * 0.5 + f.size / r) } }
+        let skin = c(0.74, 0.25, 0.23)
+        for side in [1.0f32, -1.0] {
+            // How far the free edge stays from the middle of the vein.
+            let rim = (0.03 + 0.73 * open + 0.025 * open * (g.time * 11.0 + v.s + side * 1.3).sin()).max(wedge.min(0.80))
+            let last = (0.0f32, 0.0f32)
+            for i in 0..=16u64 {
+                let u = i.to_f32() / 16.0
+                let n = g.map.at(v.e, v.s - bloodstream.map.FLAP * (1.0 - u))
+                // A bow away from the wall; over the last stretch the two lie against each other.
+                let t = (u / 0.78).min(1.0)
+                let bow = t * t * (3.0 - 2.0 * t)
+                let wall = side * n.r * 1.0
+                let o = wall + (side * n.r * rim - wall) * bow
+                let x = n.x + n.nx * o
+                let y = n.y + n.ny * o
+                if i > 0 {
+                    // The pocket between flap and wall, thinner towards the free edge.
+                    let mid = (o + wall) * 0.5
+                    k.stroke(x, y, 2.6, n.x + n.nx * mid, n.y + n.ny * mid, 2.8, skin.dim(0.72), 0.30 - 0.12 * u, 5.0)
+                    k.stroke(n.x + n.nx * mid, n.y + n.ny * mid, 2.8, n.x + n.nx * wall, n.y + n.ny * wall, 3.0, skin.dim(0.50), 0.34 - 0.12 * u, 5.0)
+                    k.stroke(last.0, last.1, 3.2 - 1.7 * u, x, y, 3.1 - 1.7 * u, skin, 0.30 + 0.62 * u.sqrt(), 2.2)
+                    k.stroke(last.0 - 0.7, last.1 - 0.9, 0.6, x - 0.7, y - 0.9, 0.6, c(1.15, 0.60, 0.52), 0.50 * u, 1.2)
+                }
+                last = (x, y)
+            }
+        }
+    }
 }
 
 // ---- effects -----------------------------------------------------------------------------------
@@ -528,22 +548,20 @@ fn effects(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game) {
 
 /// Fibres a platelet throws across the stream.
 fn web(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game, t: bloodstream.game.Guard) {
-    let r = t.stat.range
     let ink = if t.kind == bloodstream.cast.PLATE { if t.path == 2 { c(0.75, 1.0, 0.35) } else { c(1.0, 0.86, 0.72) } } else { c(0.34, 0.20, 0.12) }
     let fade: f32 = if t.sleep > 0.0 { 0.12 } else { 0.42 + t.kick * 0.35 }
-    let e = g.map.edges[t.e]
-    let gap: f32 = 15.0
-    let n = (r * 0.92 / gap).to_u64()
-    for i in 0..n * 2 + 1 {
-        let s = t.s + (i.to_f32() - n.to_f32()) * gap
-        if s < 0.0 || s > e.len { continue }
-        let p = g.map.at(t.e, s)
-        let q = g.map.at(t.e, (s + jag(t.id, i) * 26.0).clamp(0.0, e.len))
+    let i: u64 = 0
+    for n in g.nets {
+        if n.id != t.id { continue }
+        i += 1
+        let dx = n.x1 - n.x0
+        let dy = n.y1 - n.y0
+        let d = std.f32.hypot(dx, dy).max(1.0)
         let sway = (g.time * 2.0 + i.to_f32()).sin() * 3.0
-        let mx = (p.x + q.x) * 0.5 + p.ny * sway
-        let my = (p.y + q.y) * 0.5 - p.nx * sway
-        k.stroke(p.x + p.nx * p.r * 0.96, p.y + p.ny * p.r * 0.96, 1.5, mx, my, 0.8, ink, fade, 0.9)
-        k.stroke(mx, my, 0.8, q.x - q.nx * q.r * 0.96, q.y - q.ny * q.r * 0.96, 1.5, ink, fade, 0.9)
+        let mx = (n.x0 + n.x1) * 0.5 - dy / d * sway
+        let my = (n.y0 + n.y1) * 0.5 + dx / d * sway
+        k.stroke(n.x0, n.y0, 1.5, mx, my, 0.8, ink, fade, 0.9)
+        k.stroke(mx, my, 0.8, n.x1, n.y1, 1.5, ink, fade, 0.9)
     }
     let near = g.map.at(t.e, t.s)
     k.stroke(t.x, t.y, 3.0, near.x, near.y, 1.2, ink, fade * 0.8, 1.0)
@@ -551,24 +569,49 @@ fn web(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game, t: bloodstream.g
 
 // ---- everything --------------------------------------------------------------------------------
 
+/// An invader close to the heart moves along with the vein it is in.
+fn carried(f: bloodstream.game.Foe, h: bloodstream.map.P, size: f32, pose: bloodstream.heart.Pose) -> bloodstream.game.Foe {
+    let q = f
+    if (f.x - h.x).abs() < size && (f.y - h.y).abs() < size {
+        let (tx, ty) = bloodstream.heart.tug(pose, (f.x - h.x) / size, (f.y - h.y) / size)
+        q.x += tx * size
+        q.y += ty * size
+    }
+    q
+}
+
 /// Draws the whole body. Call between `begin` and `render`.
 pub fn world(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game) {
     let t = g.time
+    let h = g.map.heart
+    let pose = bloodstream.heart.pose(g.beat, g.bpm)
+    let size = g.map.size
+    // Blood on its way back from the body has given up its oxygen and is dark; from the lungs it is bright.
     for layer in 0..3u64 {
         let deep = layer.to_f32() * 0.5
         let lum = 0.42 + deep * 0.58
         for r in g.flow.reds {
             if r.deep != deep { continue }
             let flat = 0.34 + 0.66 * r.flip.sin().abs()
-            k.cell(r.x, r.y, r.size, flat, r.turn, c(1.0 * lum * r.tone, 0.070 * lum, 0.052 * lum), 1.0)
+            let red = if g.map.fresh(r.e) { c(1.08, 0.095, 0.060) } else { c(0.80, 0.040, 0.046) }
+            // Near the heart the blood moves along with the vein it is in.
+            let (tx, ty): (f32, f32) = if (r.x - h.x).abs() < size && (r.y - h.y).abs() < size { bloodstream.heart.tug(pose, (r.x - h.x) / size, (r.y - h.y) / size) } else { (0.0, 0.0) }
+            k.cell(r.x + tx * size, r.y + ty * size, r.size, flat, r.turn, c(red.r * lum * r.tone, red.g * lum, red.b * lum), 1.0)
         }
     }
+    valves(mut k, g)
+    omens(mut k, g, t)
     for q in g.guards { if q.stat.form == bloodstream.cast.WEB { web(mut k, g, q) } }
     k.glass()
     worms(mut k, g)
-    for f in g.foes { if !f.held { invader(mut k, f, t) } }
-    for f in g.foes {
-        if f.held { continue }
+    for one in g.foes {
+        if one.held { continue }
+        let f = carried(one, h, size, pose)
+        invader(mut k, f, t)
+    }
+    for one in g.foes {
+        if one.held { continue }
+        let f = carried(one, h, size, pose)
         if f.mark > 0.0 { why(mut k, f.x, f.y - f.size - 8.0, 1.5708, 4.5, c(1.7, 1.2, 0.35), 0.9) }
         if f.frozen > 0.0 { k.ring(f.x, f.y, f.size + 4.0, 1.6, c(0.9, 1.1, 1.3), 0.8, 1.0, false) }
         if f.slime > 0u32 { k.ring(f.x, f.y, f.size + 5.0, 1.0 + f.slime.to_f32() * 0.7, c(0.45, 1.0, 0.70), 0.42, 1.0, true); k.light(f.x, f.y, f.size * 2.0, c(0.3, 0.9, 0.6), 0.22) }
@@ -583,8 +626,7 @@ pub fn world(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game) {
             k.line(f.x - w * 0.5, y, f.x - w * 0.5 + w * u.max(0.0), y, 1.1, c(1.4, 0.35, 0.25).mix(c(0.5, 1.4, 0.5), u), 1.0)
         }
     }
-    let h = g.map.heart
-    heart(mut k, h.x, h.y, 64.0, g.thump, g.lives.to_f32() / bloodstream.game.LIVES.to_f32(), t, 0.0)
+    if g.map.beats() { heart(mut k, h.x, h.y, g.map.size, g.beat, g.bpm, g.lives.to_f32() / bloodstream.game.LIVES.to_f32()) }
     for q in g.guards {
         let arms: Vec<bloodstream.map.P> = []
         for a in g.grabs { if a.guard == q.id { arms.push(bloodstream.map.P { x: a.x, y: a.y }) } }
@@ -614,6 +656,8 @@ pub fn mood(g: bloodstream.game.Game, frame: u32) -> bloodstream.ink.Mood {
     let s = g.map.skin
     bloodstream.ink.Mood {
         beat: g.beat - g.beat.floor() + 8.0,
+        breath: (g.time * 1.50).sin(),
+        pose: bloodstream.heart.pose(g.beat, g.bpm),
         surge: 0.85,
         glow: s.warm.dim(0.95),
         gloss: s.wall.mix(WHITE, 0.35),

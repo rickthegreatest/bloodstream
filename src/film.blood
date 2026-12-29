@@ -1,83 +1,883 @@
-/// Development aid: the game films itself. Pictures go to standard output as raw frames, the sound
-/// it makes goes to a file, and an encoder outside the game turns the two into a video.
+/// Development aid: the game films its own trailer. Pictures go to standard output as raw frames,
+/// the sound goes to a file, and an encoder outside the game turns the two into a video. Every
+/// picture, letter and note in it is made by the code of the game, and every cut falls on a beat.
 namespace bloodstream.app
 
 const FRAME: f32 = 1.0 / 60.0
 
-struct Film {
-    a: App, k: bloodstream.ink.Canvas, s: bloodstream.sound.Sound, mix: Vec<f32>, sound: Vec<u8>, px: Vec<u8>,
-    frames: u64, left: u64, says: str, outro: f32, hand: bool, x: f32, y: f32,
+struct Reel {
+    a: App, worlds: Vec<bloodstream.ink.Canvas>, ready: Vec<bool>, k: bloodstream.ink.Canvas, mono: bloodstream.type.Type,
+    s: bloodstream.sound.Sound, mix: Vec<f32>, ear: Vec<f32>, sound: Vec<u8>, px: Vec<u8>, dice: bloodstream.flow.Dice,
+    lens: bloodstream.ink.Lens, frames: u64, from: u64, to: u64,
+    /// The clock of the whole film: beats so far at the start of this shot, frames into it, tempo.
+    base: f32, at: u64, bpm: f32,
+    /// How hard the music plays, whether a robot plays on, whether buttons show, how slow time runs.
+    heat: f32, robot: bool, hud: bool, slow: f32,
+    /// A push from a blow, black bars above and below, white light.
+    jolt: f32, bars: f32, flash: f32,
 }
 
-/// A body that robots have already defended for `secs` seconds.
-fn Film.cut(mut f: Film, which: u64, energy: f32, secs: u64, length: f32, says: str) needs { std.tasks.Tasks } {
-    f.a.g = bloodstream.game.Game.new(which, 11u32)
-    f.a.g.energy = energy
-    f.a.bot = bloodstream.bot.Bot.new(f.a.g, bloodstream.bot.CLEVER)
-    for _ in 0..secs * 60 { f.a.bot.play(mut f.a.g); f.a.g.pings.clear(); f.a.g.step(FRAME); f.a.clock += FRAME }
-    f.a.mode = PLAY
-    f.a.build = .None
-    f.a.chosen = 0u32
-    f.a.veil = 1.0
-    f.a.hint = 9
-    f.a.g.news_age = 99.0
-    f.left = (length * 60.0).to_u64()
-    f.says = says.clone()
-    f.hand = false
-    f.a.g.map.bake(mut f.k)
+// ---- time --------------------------------------------------------------------------------------
+
+fn Reel.now(r: Reel) -> f32 { r.base + r.at.to_f32() * r.bpm / 3600.0 }
+
+/// Starts a shot of so many beats and returns how many frames it lasts. The game on stage is put in
+/// step with the film, so its cells, its valves and its heart fall in with the music.
+fn Reel.shot(mut r: Reel, bpm: f32, beats: f32) -> u64 {
+    r.base = (r.now() * 4.0).round() * 0.25
+    r.at = 0
+    r.bpm = bpm
+    r.a.g.beat = r.base
+    r.a.g.sixteenth = (r.base * 4.0).to_u64() - 1
+    r.slow = 1.0
+    r.jolt = 0.0
+    r.a.g.flash = 0.0
+    (beats * 3600.0 / bpm).round().to_u64()
 }
 
-/// Glides the hand towards a spot; `u` runs from 0 to 1.
-fn Film.reach(mut f: Film, from: (f32, f32), to: (f32, f32), u: f32) {
-    let e = u.clamp(0.0, 1.0)
-    let e = e * e * (3.0 - 2.0 * e)
-    f.x = from.0 + (to.0 - from.0) * e
-    f.y = from.1 + (to.1 - from.1) * e
+/// One frame of the game and of the sound it makes.
+fn Reel.step(mut r: Reel) {
+    r.a.g.pings.clear()
+    if r.robot { r.a.bot.play(mut r.a.g) }
+    r.a.g.beat = r.now()
+    r.a.g.bpm = r.bpm / r.slow
+    r.a.g.still = 0.0
+    r.a.g.step(FRAME * r.slow)
+    r.a.g.bpm = r.bpm
+    r.a.clock += FRAME
+    r.a.frame += 1u32
+    r.a.g.news_age = 99.0
+    r.listen()
+    r.at += 1
+    r.jolt = (r.jolt - FRAME * 2.6).max(0.0)
+    r.flash = (r.flash - FRAME * 3.0).max(0.0)
 }
 
-fn Film.shoot(mut f: Film, click: bool, robot: bool) needs { std.sys.Stdio, std.tasks.Tasks } {
-    f.a.frame(bloodstream.mac.Input { x: f.x, y: f.y, inside: true, down: click, pressed: click }, FRAME)
-    if robot { f.a.bot.play(mut f.a.g) }
-    f.left = if f.left > 0 { f.left - 1 } else { 0 }
-    // Every scene leaves through black, except the last, which has its own ending.
-    if f.left < 14 && f.outro == 0.0 { f.a.veil = f.a.veil.max(1.0 - f.left.to_f32() / 14.0) }
-    if f.outro > 0.0 { f.outro += FRAME }
-    f.s.volume_to = if f.outro > 0.0 && f.left < 70 { 0.0 } else { 1.0 }
-    f.s.dull_to = if f.a.steps() == 0 { 0.10 } else { 1.0 }
-    f.s.hear(f.a.g, f.a.g.pings, FRAME)
-    for high in f.a.clicks { f.s.click(high) }
-    f.a.clicks.clear()
-    while f.s.made < (f.frames + 1) * 800 {
-        f.s.fill(mut f.mix)
-        for v in f.mix { let n = ((v.clamp(-1.0, 1.0) * 32767.0 + 65536.0).to_u32()) & 0xFFFFu32; f.sound.push((n & 255u32).to_u8()); f.sound.push(((n >> 8) & 255u32).to_u8()) }
+fn Reel.listen(mut r: Reel) {
+    // The bells of a wave won or begun belong to the game, not to the film.
+    let heard: Vec<bloodstream.game.Ping> = []
+    for p in r.a.g.pings { if p.kind != bloodstream.game.P_WAVE && p.kind != bloodstream.game.P_CLEAR && p.kind != bloodstream.game.P_SLEEP && p.kind != bloodstream.game.P_NO { heard.push(p) } }
+    r.s.home = true
+    r.s.hear(r.a.g, heard, FRAME)
+    r.s.fight = r.heat
+    while r.s.made < (r.frames + 1) * 800 {
+        r.s.fill(mut r.mix)
+        for i in 0..r.mix.len() / 2 { r.ear.push((r.mix[i * 2] + r.mix[i * 2 + 1]) * 0.5) }
+        for v in r.mix { let n = ((v.clamp(-1.0, 1.0) * 32767.0 + 65536.0).to_u32()) & 0xFFFFu32; r.sound.push((n & 255u32).to_u8()); r.sound.push(((n >> 8) & 255u32).to_u8()) }
     }
-    f.a.draw(mut f.k)
-    if f.says != "" && f.outro == 0.0 { f.a.pill(mut f.k, f.says, 594.0, 12.0, INK, 1.0 - f.a.veil) }
-    if f.outro > 0.0 {
-        let u = (f.outro * 1.4).min(1.0)
-        f.k.wash(BLACK, 0.80 * u)
-        let beat = f.a.g.thump
-        trace(mut f.k, 120.0, 300.0, 1040.0, 104.0, f.a.g.beat, HOT, 0.62 * u, false)
-        f.a.type.glow(mut f.k, "BLOODSTREAM", 640.0, 230.0, 80.0, HOT, (0.12 + beat * 0.16) * u, 28.0, 15.0, .Middle)
-        f.a.type.write(mut f.k, "BLOODSTREAM", 640.0, 230.0, 80.0, bloodstream.ink.rgb(1.5 + beat * 0.6, 1.12, 1.04), u, 3.7 + beat * 0.6, 15.0, .Middle)
-        f.a.word(mut f.k, "A TOWER DEFENSE, WRITTEN 100% IN BLOOD", 640.0, 392.0, 17.0, INK, u, .Middle)
-        f.a.word(mut f.k, "GITHUB.COM/RICKTHEGREATEST/BLOODSTREAM", 640.0, 436.0, 12.0, GOLD, u, .Middle)
-        f.k.wash(BLACK, (1.0 - f.left.to_f32() / 24.0).clamp(0.0, 1.0))
-    } else if f.hand {
-        let r: f32 = if click { 9.0 } else { 7.0 }
-        f.k.disc(f.x, f.y, r + 1.6, BLACK, 0.35 * (1.0 - f.a.veil))
-        f.k.disc(f.x, f.y, r, bloodstream.ink.rgb(1.0, 1.0, 1.0), 0.92 * (1.0 - f.a.veil))
+    r.frames += 1
+}
+
+/// A deep blow with a push of the camera.
+fn Reel.blow(mut r: Reel, amp: f32) {
+    r.s.add(bloodstream.sound.BOOM, 0, 1.6, 52.0, amp, 640.0, 0.45)
+    r.s.add(bloodstream.sound.BLAST, 0, 0.5, 500.0, amp * 0.5, 640.0, 0.4)
+    r.jolt = amp
+}
+/// Runs up and down the chord, a note to a sixteenth; call it every frame.
+fn Reel.run(mut r: Reel, amp: f32, up: f32) {
+    let k = (r.now() * 4.0 + 0.001).to_u64()
+    if r.at > 0 && ((r.now() - r.bpm / 3600.0) * 4.0 + 0.001).to_u64() == k { return }
+    let i = [0u64, 1, 2, 3, 4, 3, 2, 1, 0, 2, 1, 3, 2, 4, 3, 5][k % 16]
+    r.s.add(bloodstream.sound.PLUCK, 0, 0.30, r.s.climb(i, up), amp, 400.0 + (k % 8).to_f32() * 60.0, 0.45)
+}
+/// A breath in that ends after `beats`.
+fn Reel.rise(mut r: Reel, beats: f32, amp: f32) { r.s.add(bloodstream.sound.RISE, 0, beats * 60.0 / r.bpm, 73.4, amp, 640.0, 0.5) }
+
+// ---- the stage ---------------------------------------------------------------------------------
+
+fn Reel.new_game(mut r: Reel, which: u64, wave: u64) {
+    r.a.g = bloodstream.game.Game.new(which, 11u32)
+    r.a.g.energy = 90000.0
+    r.a.g.wave = wave
+    r.a.g.state = bloodstream.game.FIGHT
+    r.a.mode = PLAY
+    r.a.veil = 0.0
+    r.a.chosen = 0u32
+    r.a.build = .None
+    r.a.hint = 9
+    r.robot = false
+    r.hud = false
+}
+/// Lets time pass unseen and unheard.
+fn Reel.warm(mut r: Reel, secs: f32) {
+    for _ in 0..(secs * 60.0).to_u64() { r.a.g.pings.clear(); r.a.g.still = 0.0; r.a.g.step(FRAME) }
+    r.a.g.shake = 0.0
+}
+/// A body robots have already defended for `secs` seconds; the robot plays on.
+fn Reel.played(mut r: Reel, which: u64, secs: u64) {
+    r.new_game(which, 0)
+    r.a.g.state = bloodstream.game.REST
+    r.a.g.energy = [240.0f32, 420.0, 860.0][which]
+    r.a.bot = bloodstream.bot.Bot.new(r.a.g, bloodstream.bot.CLEVER)
+    r.robot = true
+    r.play_on(secs)
+}
+fn Reel.play_on(mut r: Reel, secs: u64) {
+    let b = r.a.g.beat
+    r.a.g.sixteenth = (b * 4.0).to_u64()
+    for _ in 0..secs * 60 { r.a.bot.play(mut r.a.g); r.a.g.pings.clear(); r.a.g.step(FRAME) }
+}
+
+/// The free spot nearest to a wanted one.
+fn berth(g: bloodstream.game.Game, wx: f32, wy: f32) -> (f32, f32) {
+    let best = (wx, wy)
+    let least: f32 = 1.0e9
+    for i in 0..3600u64 {
+        let x = wx + ((i % 60).to_f32() - 30.0) * 5.0
+        let y = wy + ((i / 60).to_f32() - 30.0) * 5.0
+        let d = (x - wx) * (x - wx) + (y - wy) * (y - wy)
+        if d < least && g.refuse(x, y) is .None { least = d; best = (x, y) }
     }
-    f.k.render()
-    let n = f.k.out.len()
+    best
+}
+/// Puts a cell of any kind, fused ones too, at the free spot nearest to (x, y).
+fn Reel.grow(mut r: Reel, kind: u64, level: u64, path: u64, x: f32, y: f32, quiet: bool) {
+    let (px, py) = berth(r.a.g, x, y)
+    if !r.a.g.place(std.num.min(kind, 5), px, py) { return }
+    let i = r.a.g.guards.len() - 1
+    r.a.g.guards[i].kind = kind
+    r.a.g.guards[i].level = level
+    r.a.g.guards[i].path = path
+    if quiet { r.a.g.guards[i].age = 9.0; r.a.g.guards[i].kick = 0.0; r.a.g.sparks.clear(); r.a.g.shocks.clear(); r.a.g.pings.clear() }
+    r.a.g.retune()
+}
+/// A swarm in the vein nearest to (x, y), its head `back` units before that point.
+fn Reel.swarm(mut r: Reel, kind: u64, n: u64, x: f32, y: f32, back: f32, gap: f32) {
+    let (e, s, _) = r.a.g.map.near(x, y)
     for i in 0..n {
-        let p = f.k.out[i]
-        f.px[i * 4] = (p & 255u32).to_u8()
-        f.px[i * 4 + 1] = ((p >> 8) & 255u32).to_u8()
-        f.px[i * 4 + 2] = ((p >> 16) & 255u32).to_u8()
+        let o = r.dice.span(-0.9, 0.9)
+        r.a.g.spawn(kind, e, (s - back - i.to_f32() * gap).max(3.0), o, 0, 0u32, 0)
     }
-    try { std.sys.Stdio.write_out(f.px)? } catch { std.sys.IoError { .. } => {} }
-    f.frames += 1
+}
+
+// ---- the picture -------------------------------------------------------------------------------
+
+fn Reel.seen(r: Reel) -> bool { r.frames > r.from && r.frames <= r.to }
+
+/// Paints the body on stage. Call it after `step`.
+fn Reel.world(mut r: Reel) needs { std.tasks.Tasks } {
+    if !r.seen() { return }
+    let m = r.a.g.which
+    if !r.ready[m] { r.a.g.map.bake(mut r.worlds[m]); r.ready[m] = true }
+    let mood = bloodstream.stage.mood(r.a.g, r.a.frame)
+    r.worlds[m].begin(mood, 0.0, 0.0)
+    bloodstream.stage.world(mut r.worlds[m], r.a.g)
+    if r.hud { r.worlds[m].steady(); r.a.hud(mut r.worlds[m]) }
+    r.worlds[m].expose()
+}
+
+/// Opens the sheet for titles; `glow` is how far bright things bloom.
+fn Reel.sheet(mut r: Reel, glow: f32) {
+    let mood = bloodstream.stage.mood(r.a.g, r.a.frame)
+    r.k.begin(bloodstream.ink.Mood { bloom: glow, exposure: 1.04 + r.flash * 0.9, tint: mood.tint, vignette: 0.62, grey: mood.grey, seed: r.a.frame }, 0.0, 0.0)
+    if r.flash > 0.0 { r.k.wash(bloodstream.ink.rgb(1.5, 0.30, 0.20), r.flash * 0.30) }
+}
+
+/// Films the stage, lays the titles over it and sends the picture out.
+fn Reel.print(mut r: Reel) needs { std.sys.Stdio, std.tasks.Tasks } {
+    if !r.seen() { return }
+    let l = r.lens
+    let t = r.frames.to_f32() * FRAME
+    // A hand holds it: it is never quite still.
+    l.x += ((t * 1.1).sin() * 1.6 + (t * 53.0).sin() * r.jolt * 9.0) / l.zoom
+    l.y += ((t * 0.83).cos() * 1.3 + (t * 61.0).cos() * r.jolt * 9.0) / l.zoom
+    l.zoom *= 1.0 + r.jolt * 0.035
+    // It never looks past the edge of the body.
+    let room = l.zoom * (1.0 - l.tilt.abs())
+    let w = 640.0 * (1.0 + l.turn.abs() * 0.57) / room
+    let h = 360.0 * (1.0 + l.turn.abs() * 1.78) / room
+    l.x = if w >= 640.0 { 640.0 } else { l.x.clamp(w, 1280.0 - w) }
+    l.y = if h >= 360.0 { 360.0 } else { l.y.clamp(h, 720.0 - h) }
+    r.k.film(r.worlds[r.a.g.which], l)
+    let n = r.k.out.len()
+    // The bars go on last, so that no glow falls on them.
+    let bar = (r.bars * 0.1194 * r.k.h.to_f32()).round().to_u64() * r.k.w
+    for i in 0..n {
+        let p = if i < bar || i >= n - bar { 0u32 } else { r.k.out[i] }
+        r.px[i * 4] = (p & 255u32).to_u8()
+        r.px[i * 4 + 1] = ((p >> 8) & 255u32).to_u8()
+        r.px[i * 4 + 2] = ((p >> 16) & 255u32).to_u8()
+    }
+    try { std.sys.Stdio.write_out(r.px)? } catch { std.sys.IoError { .. } => {} }
+}
+
+fn ease(u: f32) -> f32 { let v = u.clamp(0.0, 1.0); v * v * (3.0 - 2.0 * v) }
+fn to(a: f32, b: f32, u: f32) -> f32 { a + (b - a) * u }
+/// From one lens to another.
+fn glide(a: bloodstream.ink.Lens, b: bloodstream.ink.Lens, u: f32) -> bloodstream.ink.Lens {
+    bloodstream.ink.Lens { x: to(a.x, b.x, u), y: to(a.y, b.y, u), zoom: a.zoom * std.f32.pow(b.zoom / a.zoom, u), turn: to(a.turn, b.turn, u), tilt: to(a.tilt, b.tilt, u), focus: to(a.focus, b.focus, u), blur: to(a.blur, b.blur, u), soft: to(a.soft, b.soft, u), light: to(a.light, b.light, u) }
+}
+/// How visible something is that comes in at beat `a` and is gone at beat `b` of the shot.
+fn Reel.shown(r: Reel, a: f32, b: f32) -> f32 {
+    let t = r.at.to_f32() * r.bpm / 3600.0
+    (((t - a) * 5.0).clamp(0.0, 1.0)).min(((b - t) * 5.0).clamp(0.0, 1.0))
+}
+fn Reel.beats(r: Reel) -> f32 { r.at.to_f32() * r.bpm / 3600.0 }
+
+/// A line of title in the middle of the picture, spreading a little for as long as it stays.
+fn Reel.say(mut r: Reel, s: str, y: f32, size: f32, ink: bloodstream.ink.Rgb, a: f32, spread: f32) {
+    if a <= 0.004 { return }
+    let track = size * (0.10 + 0.05 * spread)
+    let w = r.a.type.width(s, size, track) * 0.5
+    r.k.stroke(640.0 - w, y + size * 0.5, size * 0.2, 640.0 + w, y + size * 0.5, size * 0.2, BLACK, 0.62 * a, size * 1.5 + 14.0)
+    r.a.type.glow(mut r.k, s, 640.0, y, size, HOT, 0.10 * a, size * 0.42, track, .Middle)
+    r.a.type.write(mut r.k, s, 640.0, y, size, ink.dim(1.15), a, size * 0.062, track, .Middle)
+}
+
+// ---- lettering made of vessels -----------------------------------------------------------------
+
+/// One stroke of a pen, as points with the distance walked so far.
+struct Pipe { p: Vec<bloodstream.map.P>, d: Vec<f32>, len: f32 }
+
+fn pipes(t: bloodstream.type.Type, s: [u8], y: f32, size: f32, track: f32) -> Vec<Pipe> {
+    let k = size / 12.0
+    let at = 640.0 - t.width(s, size, track) * 0.5
+    let all: Vec<Pipe> = []
+    for b in s {
+        let g = t.glyphs[b.to_u64()]
+        for i in g.first..g.first + g.count {
+            let e = t.segs[i]
+            let a = bloodstream.map.P { x: at + e.x0 * k, y: y + e.y0 * k }
+            let z = bloodstream.map.P { x: at + e.x1 * k, y: y + e.y1 * k }
+            let step = std.f32.hypot(z.x - a.x, z.y - a.y)
+            if step < 0.01 { continue }
+            let last = all.len()
+            if last > 0 && i > g.first {
+                let q = all[last - 1].p[all[last - 1].p.len() - 1]
+                if std.f32.hypot(q.x - a.x, q.y - a.y) < 0.1 {
+                    let so_far = all[last - 1].len + step
+                    all[last - 1].p.push(z)
+                    all[last - 1].d.push(so_far)
+                    all[last - 1].len = so_far
+                    continue
+                }
+            }
+            all.push(Pipe { p: [a, z], d: [0.0, step], len: step })
+        }
+        at += (g.wide + 3.4) * k + track
+    }
+    all
+}
+fn Pipe.at(q: Pipe, d: f32) -> (f32, f32, f32, f32) {
+    let i: u64 = 1
+    while i + 1 < q.d.len() && q.d[i] < d { i += 1 }
+    let a = q.p[i - 1]
+    let b = q.p[i]
+    let step = (q.d[i] - q.d[i - 1]).max(0.001)
+    let u = ((d - q.d[i - 1]) / step).clamp(0.0, 1.0)
+    (a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u, (b.x - a.x) / step, (b.y - a.y) / step)
+}
+fn hash(n: u64) -> f32 { let v = (n.to_f32() * 12.9898).sin() * 43758.547; v - v.floor() }
+
+/// Letters that are vessels: wet walls, dark inside, with red cells streaming through. Only the
+/// first `ink` units are written yet; `flow` is how far the blood has moved, `beat` its last push.
+fn Reel.vessels(mut r: Reel, all: [Pipe], ink: f32, wide: f32, flow: f32, beat: f32, a: f32) {
+    let w = wide * (1.0 + beat * 0.045)
+    for pass in 0..4u64 {
+        let done: f32 = 0.0
+        for n in 0..all.len() {
+            let q = all[n]
+            let long = (ink - done).min(q.len)
+            done += q.len
+            if long <= 0.0 { break }
+            let i: u64 = 1
+            let walls: Vec<bloodstream.ink.Part> = []
+            while i < q.d.len() && q.d[i - 1] < long {
+                let (x, y, _, _) = q.at(q.d[i].min(long))
+                let p = q.p[i - 1]
+                if pass == 0 { walls.push(bloodstream.ink.limb(p.x, p.y, w + 6.5, x, y, w + 6.5)) }
+                if pass == 1 { r.k.stroke(p.x, p.y, w, x, y, w, bloodstream.ink.rgb(0.20, 0.008, 0.012), a, 3.0) }
+                if pass == 3 { walls.push(bloodstream.ink.limb(p.x - w * 0.30, p.y - w * 0.44, w * 0.17, x - w * 0.30, y - w * 0.44, w * 0.17)) }
+                i += 1
+            }
+            if pass == 0 { r.k.blob(walls, bloodstream.ink.Flesh { body: bloodstream.ink.rgb(0.42, 0.070, 0.062), rim: bloodstream.ink.rgb(1.02, 0.40, 0.34), alpha: a, edge: 9.0, halo: 0.35 + beat * 0.5, reach: 34.0, melt: 3.0 }) }
+            // One shine along the whole stroke, not a bead at every bend.
+            if pass == 3 { r.k.blob(walls, bloodstream.ink.Flesh { body: bloodstream.ink.rgb(1.3, 0.72, 0.64), rim: bloodstream.ink.rgb(1.3, 0.72, 0.64), alpha: 0.17 * a, edge: w * 0.17, melt: 2.0 }) }
+            if pass == 2 {
+                let count = (q.len * w / 74.0).to_u64()
+                for c in 0..count {
+                    let id = n * 977 + c
+                    let d = hash(id * 3 + 1) * q.len + flow * (0.75 + 0.5 * hash(id * 7 + 2))
+                    let d = d - (d / q.len).floor() * q.len
+                    if d > long { continue }
+                    let (x, y, dx, dy) = q.at(d)
+                    let o = (hash(id * 5 + 3) * 2.0 - 1.0) * w * 0.70
+                    let lum = 0.45 + 0.65 * hash(id * 11 + 4)
+                    r.k.cell(x - dy * o, y + dx * o, w * (0.23 + 0.09 * hash(id + 9)), 0.35 + 0.65 * (flow * 0.03 + hash(id) * 6.0).sin().abs(), hash(id + 5) * 6.28, bloodstream.ink.rgb(1.05 * lum, 0.060 * lum, 0.050 * lum), a)
+                }
+            }
+        }
+    }
+}
+
+// ---- source code on the wall -------------------------------------------------------------------
+
+/// The capitals of the game do for a game; its source needs small letters and brackets too.
+const SMALL: [str; 40] = [
+    "a ~14646c/~67070c6c", "b 000c/~04646c0c", "c ~64040c6c", "d 606c/~64040c6c", "e ~6c0c04646808", "f ~60303c/0454", "g ~64040c6c/~646f0f",
+    "h 000c/~04646c", "i 343c/3031", "j ~444f1f/4041", "k 000c/6408/276c", "l ~202c5c", "m 040c/~04343c/~34646c", "n 040c/~04646c", "o ~34646c0c0434",
+    "p 040f/~04646c0c", "q 646f/~64040c6c", "r 040c/~081464", "s ~640408686c0c", "t ~212c6c/0454", "u ~040c6c/646c", "v 043c64", "w 041c365c64",
+    "x 046c/640c", "y 043a/641f", "z 04640c6c", "{ ~50303616/~16363c5c", "} ~10303656/~56363c1c", "[ 50202c5c", "] 10404c1c", "_ 0d6d", "\" 2023/4043",
+    "& 6c13104043080c4c68", "| 303e", "; 3435/3c2e", "( ~50303c5c", ") ~10303c1c", ". 3b3c", ", 3b2e", ": 3435/3b3c",
+]
+fn mono() -> bloodstream.type.Type {
+    let t = bloodstream.type.Type.new()
+    for s in SMALL { t.add(s) }
+    t
+}
+
+/// The lines of a source file from the first that starts with `from` on.
+fn source(file: str, from: [u8], count: u64) -> Vec<Vec<u8>> needs { std.sys.Fs, std.sys.Stdio } {
+    let all: Vec<Vec<u8>> = []
+    let bytes = try { std.sys.Fs.read("src/$file.blood")? } catch { std.sys.IoError { .. } => { std.sys.Stdio.eprintln("no source $file: film from the folder of the game"); return all } }
+    let line: Vec<u8> = []
+    let on = false
+    for b in bytes {
+        if b != 10u8 { line.push(b); continue }
+        if !on && line.len() >= from.len() { on = true; for i in 0..from.len() { if line[i] != from[i] { on = false } } }
+        if on { all.push(line.clone()); if all.len() >= count { return all } }
+        line.clear()
+    }
+    all
+}
+fn same(a: [u8], from: u64, to: u64, b: [u8]) -> bool {
+    if to - from != b.len() { return false }
+    for i in 0..b.len() { if a[from + i] != b[i] { return false } }
+    true
+}
+const WORDS: [str; 16] = ["fn", "let", "if", "else", "for", "in", "while", "return", "mut", "pub", "const", "struct", "match", "needs", "true", "f32"]
+
+/// A wall of source code, leaning away towards the middle, that scrolls by `up` lines.
+fn Reel.code(mut r: Reel, lines: [Vec<u8>], x: f32, y: f32, size: f32, up: f32, typed: f32, a: f32) {
+    let k = size / 12.0
+    let count: f32 = 0.0
+    for n in 0..lines.len() {
+        let line = lines[n]
+        let top = y + (n.to_f32() - up) * size * 1.95
+        if top > 760.0 || count > typed { break }
+        let edge = ((top - 40.0) / 70.0).clamp(0.0, 1.0).min(((690.0 - top) / 90.0).clamp(0.0, 1.0)) * a
+        let i: u64 = 0
+        while i < line.len() {
+            let b = line[i]
+            let letter = b >= 97u8 && b <= 122u8 || b >= 65u8 && b <= 90u8 || b == 95u8
+            let j = i + 1
+            let ink = SOFT.dim(1.0)
+            if b == 47u8 && j < line.len() && line[j] == 47u8 { j = line.len(); ink = bloodstream.ink.rgb(0.50, 0.24, 0.22) }
+            else if letter {
+                while j < line.len() && (line[j] >= 97u8 && line[j] <= 122u8 || line[j] >= 65u8 && line[j] <= 90u8 || line[j] == 95u8 || line[j] >= 48u8 && line[j] <= 57u8) { j += 1 }
+                ink = INK
+                for w in WORDS { if same(line, i, j, w) { ink = HOT } }
+            } else if b >= 48u8 && b <= 57u8 { while j < line.len() && (line[j] >= 48u8 && line[j] <= 57u8 || line[j] == 46u8) { j += 1 }; ink = GOLD }
+            for c in i..j {
+                count += 1.0
+                if line[c] == 32u8 || line[c] > 127u8 || edge <= 0.0 { continue }
+                if count > typed { break }
+                let g = r.mono.glyphs[line[c].to_u64()]
+                let left = x + (c.to_f32() * 10.2 + (8.0 - g.wide) * 0.5) * k
+                if left > 668.0 { break }
+                for e in g.first..g.first + g.count {
+                    let q = r.mono.segs[e]
+                    let (x0, y0, s) = lean(left + q.x0 * k, top + q.y0 * k)
+                    let (x1, y1, _) = lean(left + q.x1 * k, top + q.y1 * k)
+                    r.k.stroke(x0, y0, 0.085 * size * s, x1, y1, 0.085 * size * s, ink, edge, 0.7)
+                }
+            }
+            i = j
+        }
+    }
+}
+/// The code hangs on a wall that comes closer towards the left edge of the picture.
+fn lean(x: f32, y: f32) -> (f32, f32, f32) {
+    let s = 1.0 / (1.0 + 0.26 * (x - 640.0) / 640.0)
+    (640.0 + (x - 640.0) * s, 360.0 + (y - 360.0) * s, s)
+}
+/// Darkness for the code to hang in.
+fn Reel.shade(mut r: Reel, a: f32) { r.k.stroke(150.0, -300.0, 330.0, 150.0, 1020.0, 330.0, BLACK, 0.93 * a, 260.0) }
+
+// ---- the shots ---------------------------------------------------------------------------------
+
+/// 1. Dread: a heart, the blood, and what is in it.
+fn Reel.dread(mut r: Reel) needs { std.sys.Stdio, std.tasks.Tasks } {
+    r.heat = 0.0
+    r.s.dull = 0.10
+    r.s.dull_to = 0.16
+    r.new_game(2, 0)
+    r.warm(3.0)
+    r.bars = 1.0
+    let n = r.shot(72.0, 4.0)
+    let a = bloodstream.ink.Lens { x: 628.0, y: 318.0, zoom: 3.1, turn: -0.10, tilt: 0.24, focus: -20.0, blur: 1.5, light: 0.55 }
+    let b = bloodstream.ink.Lens { x: 650.0, y: 352.0, zoom: 2.15, turn: 0.02, tilt: 0.20, focus: 0.0, blur: 1.0, light: 1.0 }
+    for i in 0..n {
+        r.step()
+        r.world()
+        r.lens = glide(a, b, ease(i.to_f32() / n.to_f32()))
+        r.sheet(1.0)
+        r.say("THIS IS YOUR HEART.", 548.0, 30.0, INK, r.shown(1.0, 3.9), r.beats() * 0.25)
+        r.print()
+    }
+    // The camera swims along with the blood; then something overtakes it.
+    r.new_game(0, 3)
+    r.warm(6.0)
+    let n = r.shot(72.0, 8.0)
+    let (e, s0, _) = r.a.g.map.near(300.0, 230.0)
+    let p = r.a.g.map.at(e, s0)
+    r.lens = bloodstream.ink.Lens { x: p.x, y: p.y, zoom: 3.4, turn: 0.10, tilt: 0.30, focus: 10.0, blur: 1.7 }
+    for i in 0..n {
+        let u = i.to_f32() / n.to_f32()
+        if i == n / 2 - 12 { r.swarm(bloodstream.cast.VIRUS, 34, r.lens.x, r.lens.y, 120.0, 7.0); r.swarm(bloodstream.cast.SICK, 3, r.lens.x, r.lens.y, 190.0, 60.0) }
+        if i == n / 2 { r.s.add(bloodstream.sound.GROWL, 0, 2.6, 36.7, 0.55, 640.0, 0.5); r.s.dull_to = 0.4 }
+        if r.at == n - 100 { r.rise(2.0, 0.6) }
+        r.step()
+        r.world()
+        let q = r.a.g.map.at(e, s0 + 230.0 * u)
+        let (tx, ty) = (q.x, q.y)
+        if i > n / 2 + 20 && !r.a.g.foes.is_empty() {
+            // The swarm takes the camera along.
+            tx = 0.0
+            ty = 0.0
+            for f in r.a.g.foes { tx += f.x; ty += f.y }
+            tx /= r.a.g.foes.len().to_f32()
+            ty = ty / r.a.g.foes.len().to_f32() + 22.0
+        }
+        r.lens.x += (tx - r.lens.x) * 0.045
+        r.lens.y += (ty - r.lens.y) * 0.045
+        r.lens.zoom = to(3.4, 2.5, ease((u - 0.45) * 1.9))
+        r.lens.turn = to(0.10, -0.06, ease(u))
+        r.lens.blur = to(1.7, 1.0, ease((u - 0.45) * 1.9))
+        r.sheet(1.0)
+        r.say("THIS IS YOUR BLOOD.", 548.0, 30.0, INK, r.shown(0.5, 3.6), r.beats() * 0.25)
+        r.say("SOMETHING IS IN IT.", 548.0, 30.0, bloodstream.ink.rgb(1.5, 0.42, 0.34), r.shown(4.6, 7.9), r.beats() * 0.25 - 1.1)
+        r.print()
+    }
+}
+
+/// 2. An army grows, one cell to a beat.
+fn Reel.army(mut r: Reel) needs { std.sys.Stdio, std.tasks.Tasks } {
+    r.new_game(0, 5)
+    r.a.g.dice = bloodstream.flow.Dice.new(5u32)
+    r.swarm(bloodstream.cast.COCCUS, 22, 380.0, 250.0, 0.0, 15.0)
+    r.swarm(bloodstream.cast.ROD, 12, 300.0, 230.0, 60.0, 22.0)
+    r.warm(2.0)
+    r.s.dull_to = 1.0
+    r.heat = 0.8
+    let n = r.shot(100.0, 8.0)
+    r.blow(0.8)
+    r.flash = 0.8
+    let kinds: [u64; 7] = [0, 1, 3, 4, 0, 5, 2]
+    let a = bloodstream.ink.Lens { x: 330.0, y: 300.0, zoom: 1.95, turn: 0.07, tilt: 0.34, focus: 20.0, blur: 1.0 }
+    let b = bloodstream.ink.Lens { x: 520.0, y: 318.0, zoom: 1.62, turn: -0.05, tilt: 0.26, focus: 20.0, blur: 0.8 }
+    for i in 0..n {
+        r.bars = (r.bars - 0.05).max(0.0)
+        let u = i.to_f32() / n.to_f32()
+        if i % 36 == 0 && i / 36 < 7 {
+            let m = i / 36
+            let q = r.a.g.map.at(0, 430.0 + m.to_f32() * 96.0)
+            let side: f32 = if m % 2 == 0 { 1.0 } else { -1.0 }
+            r.grow(kinds[m], 1, 0, q.x + q.nx * side * 78.0, q.y + q.ny * side * 78.0, false)
+        }
+        r.step()
+        r.world()
+        r.lens = glide(a, b, ease(u))
+        r.sheet(1.0)
+        r.say("GROW AN ARMY", 500.0, 62.0, INK, r.shown(1.0, 7.9), r.beats() * 0.12)
+        r.say("OF IMMUNE CELLS", 588.0, 22.0, GOLD, r.shown(2.0, 7.9), r.beats() * 0.12)
+        r.print()
+    }
+}
+
+/// 3. One cell, what it does, and one word for it.
+fn Reel.verb(mut r: Reel, word: str, map: u64, kind: u64, level: u64, path: u64, x: f32, y: f32, foe: u64, count: u64, back: f32, lead: f32, near: bloodstream.ink.Lens, beats: f32) needs { std.sys.Stdio, std.tasks.Tasks } {
+    r.new_game(map, 4)
+    let (e, s, _) = r.a.g.map.near(x, y)
+    let q = r.a.g.map.at(e, s)
+    r.grow(kind, level, path, x, y, true)
+    r.swarm(foe, count, q.x, q.y, back, 9.0)
+    r.warm(lead)
+    let n = r.shot(r.bpm, beats)
+    r.blow(0.45)
+    let g = r.a.g.guards[0]
+    let mid = ((g.x + q.x) * 0.5 + near.x, (g.y + q.y) * 0.5 + near.y + 60.0 / near.zoom)
+    for i in 0..n {
+        r.step()
+        r.world()
+        let u = i.to_f32() / n.to_f32()
+        r.lens = glide(near, bloodstream.ink.Lens { zoom: near.zoom * 0.90, turn: near.turn * -0.4, tilt: near.tilt, focus: near.focus, blur: near.blur }, ease(u))
+        r.lens.x = mid.0
+        r.lens.y = mid.1
+        r.sheet(1.05)
+        let pop = 1.0 + 0.22 * (1.0 - u * 7.0).max(0.0)
+        r.say(word, 566.0 - 30.0 * (pop - 1.0), 66.0 * pop, INK, (u * 12.0).min(1.0), u * 0.6)
+        r.print()
+    }
+}
+
+/// A spot from where one lance goes through the longest row in a vein, and that row.
+fn sight(g: bloodstream.game.Game) -> (f32, f32, Vec<(u64, f32)>) {
+    let best: (f32, f32, Vec<(u64, f32)>) = (640.0, 360.0, [])
+    for at in g.map.entries {
+        let e = g.map.edges[at]
+        for c in 0..720u64 {
+            let x = 260.0 + (c % 36).to_f32() * 22.0
+            let y = 130.0 + (c / 36).to_f32() * 20.0
+            if g.refuse(x, y) is .Some(_) { continue }
+            for t in 0..e.count / 5 {
+                let aim = g.map.nodes[e.first + t * 5]
+                let far = std.f32.hypot(aim.x - x, aim.y - y)
+                if far > 260.0 || far < 40.0 { continue }
+                let ca = (aim.x - x) / far
+                let sa = (aim.y - y) / far
+                let row: Vec<(u64, f32)> = []
+                for i in 0..e.count / 4 {
+                    let n = g.map.nodes[e.first + i * 4]
+                    let u = (n.x - x) * ca + (n.y - y) * sa
+                    if u > 30.0 && u < 300.0 && ((n.y - y) * ca - (n.x - x) * sa).abs() < 9.0 { row.push((at, e.len * (i * 4).to_f32() / (e.count - 1).to_f32())) }
+                }
+                if row.len() > best.2.len() { best = (x, y, row) }
+            }
+        }
+    }
+    best
+}
+fn Reel.skewer(mut r: Reel, map: u64) needs { std.sys.Stdio, std.tasks.Tasks } {
+    r.new_game(map, 6)
+    let (x, y, row) = sight(r.a.g)
+    r.grow(5, 3, 1, x, y, true)
+    r.warm(0.5)
+    let mx: f32 = 0.0
+    let my: f32 = 0.0
+    for m in 0..row.len() {
+        let (e, s) = row[m]
+        let p = r.a.g.map.at(e, s)
+        mx += p.x / row.len().to_f32()
+        my += p.y / row.len().to_f32()
+        if m % 2 == 0 { r.a.g.spawn(bloodstream.cast.SICK, e, (s - 14.0).max(3.0), 0.0, 0, 0u32, 0); let last = r.a.g.foes.len() - 1; r.a.g.foes[last].hp = 340.0; r.a.g.foes[last].max = 340.0 }
+    }
+    let n = r.shot(r.bpm, 3.0)
+    r.blow(0.45)
+    let g = r.a.g.guards[0]
+    for i in 0..n {
+        r.step()
+        r.world()
+        let u = i.to_f32() / n.to_f32()
+        r.lens = bloodstream.ink.Lens { x: (g.x + mx) * 0.5, y: (g.y + my) * 0.5 + 62.0, zoom: 2.05 - 0.15 * ease(u), turn: 0.05 - 0.07 * u, tilt: 0.2, blur: 0.8 }
+        r.sheet(1.0)
+        let pop = 1.0 + 0.22 * (1.0 - u * 7.0).max(0.0)
+        r.say("SKEWER THEM.", 566.0 - 30.0 * (pop - 1.0), 66.0 * pop, INK, (u * 12.0).min(1.0), u * 0.6)
+        r.print()
+    }
+}
+
+/// 4. Two cells become one, then everything they can become.
+fn Reel.fusion(mut r: Reel) needs { std.sys.Stdio, std.tasks.Tasks } {
+    r.new_game(1, 9)
+    let (x, y) = nook(r.a.g, 470.0, 210.0)
+    r.a.g.place(0, x, y)
+    r.a.g.place(5, x + 44.0, y + 4.0)
+    for i in 0..2u64 { let _ = r.a.g.raise(i, 0); let _ = r.a.g.raise(i, 1); r.a.g.guards[i].kick = 0.0; r.a.g.guards[i].age = 9.0; r.a.g.guards[i].wait = 99.0 }
+    r.a.g.sparks.clear()
+    r.a.g.shocks.clear()
+    r.a.g.coins.clear()
+    let (e, s, _) = r.a.g.map.near(x + 20.0, y)
+    let q = r.a.g.map.at(e, s)
+    r.swarm(bloodstream.cast.COCCUS, 15, q.x, q.y, 118.0, 30.0)
+    r.warm(0.3)
+    let n = r.shot(100.0, 6.0)
+    let a = bloodstream.ink.Lens { x: x + 22.0, y: y + 26.0, zoom: 3.5, turn: -0.08, tilt: 0.2, focus: 0.0, blur: 1.5 }
+    let b = bloodstream.ink.Lens { x: to(x + 22.0, q.x, 0.6), y: to(y, q.y, 0.6) + 34.0, zoom: 1.9, turn: 0.06, tilt: 0.28, focus: 0.0, blur: 0.9 }
+    r.rise(2.9, 0.5)
+    for i in 0..n {
+        if i == 108 { let _ = r.a.g.fuse(0, 1); r.flash = 0.7; r.blow(0.95); r.a.g.guards[0].wait = 0.0 }
+        r.step()
+        // Before they touch, light runs between the two.
+        r.world()
+        r.lens = glide(a, b, ease((r.beats() - 2.9) * 0.36))
+        if i < 108 { r.lens.zoom = 3.5 + 0.7 * ease(i.to_f32() / 108.0) }
+        r.sheet(1.1)
+        r.say("FUSE YOUR CELLS", 584.0, 50.0, INK, r.shown(0.2, 3.0), r.beats() * 0.2)
+        r.say("INTO SOMETHING WORSE", 584.0, 50.0, bloodstream.ink.rgb(1.5, 0.42, 0.34), r.shown(3.3, 5.95), r.beats() * 0.2 - 0.6)
+        r.print()
+    }
+    // All fifteen, one to a sixteenth.
+    let n = r.shot(100.0, 5.0)
+    for i in 0..n {
+        let k16 = (r.beats() * 4.0).to_u64()
+        if i % 9 == 0 && k16 < 15 { r.s.add(bloodstream.sound.PLUCK, 0, 0.35, r.s.climb(k16, 1.0), 0.20, 300.0 + k16.to_f32() * 50.0, 0.4) }
+        r.step()
+        r.world()
+        r.lens = b
+        r.lens.zoom = 2.3
+        r.lens.soft = 2.0
+        r.lens.light = 0.30
+        r.sheet(1.0)
+        for m in 0..15u64 {
+            let age = r.beats() - m.to_f32() * 0.25
+            if age < 0.0 { continue }
+            let grow = 1.0 - (1.0 - (age * 3.0).min(1.0)) * (1.0 - (age * 3.0).min(1.0))
+            let cx = 200.0 + (m % 5).to_f32() * 220.0
+            let cy = 104.0 + (m / 5).to_f32() * 168.0
+            let turn = 0.5 + (r.a.clock * 1.3 + m.to_f32()).sin() * 0.4
+            r.k.light(cx, cy, 86.0, bloodstream.stage.coat(8 + m).1, 0.10 + 0.55 * (1.0 - age * 1.5).max(0.0))
+            bloodstream.stage.guard(mut r.k, 8 + m, cx, cy, 42.0 * (0.4 + 0.6 * grow) * (1.0 + 0.25 * (1.0 - age * 4.0).max(0.0)), 4, turn, (1.0 - age * 2.0).max(0.0), 0.0, false, r.a.clock, m.to_f32() * 1.7, 1.0, [])
+            r.a.type.write(mut r.k, bloodstream.cast.cell_name(8 + m), cx, cy + 62.0, 11.5, INK, grow, 1.0, 1.7, .Middle)
+        }
+        r.say("15 FUSIONS", 624.0, 44.0, GOLD, r.shown(0.4, 9.0), r.beats() * 0.2)
+        r.print()
+    }
+}
+
+/// 5. The name of the genre, with an adjective.
+fn Reel.bloody(mut r: Reel) needs { std.sys.Stdio, std.tasks.Tasks } {
+    // One beat of nothing first.
+    r.new_game(2, 0)
+    r.warm(3.0)
+    let n = r.shot(120.0, 1.0)
+    r.s.volume_to = 0.0
+    r.s.volume = 0.0
+    for _ in 0..n { r.step(); r.lens.light = 0.0; r.sheet(1.0); r.print() }
+    r.s.volume = 1.0
+    r.s.volume_to = 1.0
+    r.heat = 1.0
+    let n = r.shot(120.0, 6.0)
+    let word = pipes(r.a.type, "BLOODY", 236.0, 176.0, 16.0)
+    r.blow(1.0)
+    r.flash = 1.0
+    for i in 0..n {
+        if i == 60 { r.blow(0.6) }
+        r.step()
+        r.world()
+        r.lens = bloodstream.ink.Lens { x: 652.0, y: 350.0, zoom: 2.7 - 0.25 * i.to_f32() / n.to_f32(), tilt: 0.2, soft: 1.4, light: 0.36 }
+        r.sheet(1.15)
+        r.say("A", 142.0, 48.0, INK, 1.0, 0.0)
+        r.vessels(word, 1.0e9, 21.0, 40.0 + r.beats() * 46.0 + r.a.g.thump * 14.0, r.a.g.thump, 1.0)
+        // The blow throws blood at the glass.
+        for m in 0..190u64 {
+            let t = i.to_f32() * FRAME
+            let turn = hash(m * 3) * 6.28
+            let v = 160.0 + 900.0 * hash(m * 7 + 1)
+            let far = v * t * (1.0 - 0.30 * t)
+            let x = 640.0 + (hash(m + 40) - 0.5) * 900.0 + turn.cos() * far
+            let y = 330.0 + (hash(m + 90) - 0.5) * 160.0 + turn.sin() * far + 160.0 * t * t
+            let size = (5.0 + 10.0 * hash(m + 11)) * (1.0 + t * 1.8)
+            r.k.cell(x, y, size, 0.35 + 0.65 * (t * 5.0 + m.to_f32()).sin().abs(), turn + t * 3.0, bloodstream.ink.rgb(1.0, 0.055, 0.05).dim(0.5 + 0.6 * hash(m)), (1.6 - t * 0.9).clamp(0.0, 1.0))
+        }
+        r.say("TOWER DEFENSE", 506.0, 62.0, INK, r.shown(2.0, 99.0), r.beats() * 0.1)
+        r.print()
+    }
+}
+
+/// 6. Real fights, played by robots, cut to the beat.
+fn Reel.fight(mut r: Reel, beats: f32, a: bloodstream.ink.Lens, b: bloodstream.ink.Lens, line: str, low: f32, hud: bool) needs { std.sys.Stdio, std.tasks.Tasks } {
+    r.hud = hud
+    let n = r.shot(120.0, beats)
+    r.blow(0.40)
+    for i in 0..n {
+        r.step()
+        r.world()
+        r.lens = glide(a, b, ease(i.to_f32() / n.to_f32() * 0.9 + 0.05))
+        r.sheet(1.05)
+        r.say(line, low, 84.0, INK, if line == "" { 0.0 } else { 1.0 }, 0.2)
+        r.print()
+    }
+}
+/// The last wave gets through: with every blow the heart loses blood, colour and time.
+fn Reel.falter(mut r: Reel) needs { std.sys.Stdio, std.tasks.Tasks } {
+    r.hud = false
+    // No beams across it: the heart is alone now.
+    r.a.g.guards = r.a.g.guards.filter() { q => q.stat.form != bloodstream.cast.LANCE && q.stat.form != bloodstream.cast.SNIPE }
+    r.a.g.bolts.clear()
+    let n = r.shot(120.0, 7.0)
+    r.blow(0.5)
+    let a = wide(645.0, 372.0, 1.35, 0.0, 0.08)
+    let b = wide(648.0, 372.0, 2.55, -0.05, 0.18)
+    for i in 0..n {
+        if i >= 90 && i % 30 == 0 {
+            let m = (i / 30 - 3).to_f32()
+            r.a.g.lives = [12i32, 8, 5, 3, 1][std.num.min(i / 30 - 3, 4)]
+            r.a.g.shocks.push(bloodstream.game.Shock { x: 590.0 + 40.0 * (m * 2.0).sin(), y: 400.0, r: 20.0, speed: 420.0, life: 0.6, max: 0.6, ink: bloodstream.ink.rgb(1.6, 0.2, 0.14), push: 14.0 })
+            r.s.add(bloodstream.sound.GROWL, 0, 0.8, 36.7 + m * 2.0, 0.55, 640.0, 0.3)
+            r.blow(0.55 + m * 0.10)
+            r.flash = 0.35
+        }
+        if i == n - 78 { r.rise(2.6, 0.6) }
+        r.step()
+        r.world()
+        r.lens = glide(a, b, ease(i.to_f32() / n.to_f32()))
+        r.sheet(1.05)
+        r.say("1 HEART.", 556.0, 84.0, INK, (i.to_f32() / 4.0).min(1.0), i.to_f32() / n.to_f32() * 0.5)
+        r.print()
+    }
+}
+
+fn wide(x: f32, y: f32, zoom: f32, turn: f32, tilt: f32) -> bloodstream.ink.Lens { bloodstream.ink.Lens { x, y, zoom, turn, tilt, focus: 0.0, blur: if zoom > 1.4 { 0.8f32 } else { 0.0f32 } } }
+
+/// 7. A stream of blood writes a word.
+fn Reel.written(mut r: Reel) needs { std.sys.Stdio, std.tasks.Tasks } {
+    r.new_game(2, 0)
+    r.warm(3.0)
+    r.heat = 0.0
+    r.s.dull = 0.2
+    r.s.dull_to = 0.5
+    r.s.volume = 1.0
+    r.s.volume_to = 1.0
+    let n = r.shot(75.0, 9.0)
+    let word = pipes(r.a.type, "BLOOD", 236.0, 196.0, 22.0)
+    let whole: f32 = 0.0
+    for q in word { whole += q.len }
+    let flow: f32 = 0.0
+    let part: u64 = 0
+    for i in 0..n {
+        let t = r.beats()
+        r.step()
+        let push = 0.35 + r.a.g.thump * 1.3
+        flow += push * 2.2
+        let u = ((t - 1.0) / 4.2).clamp(0.0, 1.0)
+        // Every beat drives the pen on.
+        let inked = whole * ((u * 4.0).floor() + ease((u * 4.0 - (u * 4.0).floor()) * 1.25)).min(4.0) * 0.25
+        let done: f32 = 0.0
+        for m in 0..word.len() { done += word[m].len; if done <= inked && m >= part { part = m + 1; r.s.add(bloodstream.sound.BELL, 0, 1.8, r.s.climb(m, 1.0), 0.16, 300.0 + m.to_f32() * 70.0, 0.7); r.s.add(bloodstream.sound.GULP, 0, 0.3, 90.0, 0.3, 640.0, 0.3) } }
+        r.lens.light = 0.0
+        r.sheet(1.25)
+        r.k.light(640.0, 340.0, 620.0, bloodstream.ink.rgb(0.5, 0.02, 0.02), (0.05 + r.a.g.thump * 0.10) * (u * 3.0).min(1.0))
+        r.say("AND IT IS WRITTEN IN", 150.0, 27.0, INK, r.shown(0.2, 99.0), t * 0.08)
+        // Fresh ink runs.
+        if u >= 1.0 {
+            let old = (t - 5.2) * 0.8
+            for m in 0..7u64 {
+                let x = 640.0 + [-442.0f32, -238.0, -176.0, -8.0, 206.0, 366.0, 404.0][m]
+                let long = (1.0 - (-(old - hash(m + 3) * 0.9).max(0.0) * 0.9).exp()) * (30.0 + 46.0 * hash(m + 8))
+                if long > 0.0 { r.k.blob([bloodstream.ink.limb(x, 444.0, 7.0, x, 452.0 + long, 5.5), bloodstream.ink.dot(x, 454.0 + long, 7.5)], bloodstream.ink.Flesh { body: bloodstream.ink.rgb(0.34, 0.012, 0.014), rim: bloodstream.ink.rgb(1.1, 0.12, 0.09), edge: 5.0, halo: 0.2, reach: 14.0 }) }
+            }
+        }
+        r.vessels(word, inked, 24.0, flow, r.a.g.thump, 1.0)
+        if u > 0.0 && u < 1.0 {
+            let done: f32 = 0.0
+            for q in word {
+                if inked >= done && inked < done + q.len {
+                    let (x, y, _, _) = q.at(inked - done)
+                    r.k.light(x, y, 66.0, bloodstream.ink.rgb(1.5, 0.25, 0.15), 0.42)
+                    for m in 0..5u64 { let turn = hash(i * 5 + m) * 6.28; r.k.light(x + turn.cos() * 34.0 * hash(i + m * 3), y + turn.sin() * 34.0 * hash(i * 3 + m), 7.0, bloodstream.ink.rgb(1.6, 0.4, 0.2), 0.9) }
+                }
+                done += q.len
+            }
+        }
+        r.say("THE PROGRAMMING LANGUAGE", 578.0, 28.0, GOLD, r.shown(6.0, 99.0), (t - 6.0) * 0.10)
+        r.k.wash(BLACK, ((t - 8.65) * 3.0).clamp(0.0, 1.0))
+        r.print()
+    }
+}
+
+/// 8. The source, next to what it makes.
+fn Reel.proof(mut r: Reel) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } {
+    r.heat = 0.7
+    r.s.dull_to = 1.0
+    for m in 0..3u64 {
+        let lines = match m { 0 => source("ink", "fn row_cell", 60), 1 => source("sound", "fn speak", 80), _ => source("heart", "pub fn shape", 60) }
+        if m == 0 { r.played(1, 120); } else { r.new_game(2, 0); r.warm(3.0) }
+        let n = r.shot(100.0, 4.0)
+        r.blow(0.6)
+        r.flash = 0.5
+        for i in 0..n {
+            r.run(0.09 + 0.03 * m.to_f32(), 1.0)
+            r.step()
+            r.world()
+            let u = i.to_f32() / n.to_f32()
+            r.lens = match m {
+                0 => bloodstream.ink.Lens { x: 250.0, y: 220.0, zoom: 2.0 + u * 0.3, turn: 0.05, tilt: 0.25, blur: 0.8 }
+                1 => bloodstream.ink.Lens { x: 640.0, y: 350.0, zoom: 2.4, soft: 2.0, light: 0.16 }
+                _ => bloodstream.ink.Lens { x: 470.0, y: 372.0, zoom: 1.75 + u * 0.2, turn: -0.04, tilt: 0.15, blur: 0.7 }
+            }
+            r.sheet(1.0)
+            r.shade(1.0)
+            r.code(lines, 158.0, 76.0, 11.5, u * 5.0, 500.0 + u * 2600.0, 1.0)
+            if m == 1 { r.wave_line(720.0, 320.0, 520.0, 300.0) }
+            let word = match m { 0 => "EVERY PIXEL.", 1 => "EVERY SOUND.", _ => "EVERY HEARTBEAT." }
+            let track: f32 = 5.0
+            let w = r.a.type.width(word, 42.0, track)
+            r.k.stroke(1230.0 - w, 606.0, 14.0, 1230.0, 606.0, 14.0, BLACK, 0.7, 80.0)
+            r.a.type.glow(mut r.k, word, 1230.0, 585.0, 42.0, HOT, 0.10, 17.0, track, .Right)
+            r.a.type.write(mut r.k, word, 1230.0, 585.0, 42.0, INK.dim(1.15), (i.to_f32() / 6.0).min(1.0), 2.7, track, .Right)
+            r.print()
+        }
+    }
+    // What is not in it.
+    r.new_game(2, 0)
+    r.warm(3.0)
+    let n = r.shot(100.0, 7.0)
+    let word = pipes(r.a.type, "BLOOD.", 300.0, 150.0, 16.0)
+    for i in 0..n {
+        let t = r.beats()
+        if i % 36 == 0 && i < 108 { r.blow(0.5) }
+        if i == 108 { r.blow(1.0); r.flash = 1.0; r.heat = 1.0 }
+        if i >= 108 { r.run(0.17, 1.0); r.run(0.10, 2.0) }
+        if i == n - 72 { r.rise(2.0, 0.5) }
+        r.step()
+        r.world()
+        r.lens = bloodstream.ink.Lens { x: 645.0, y: 345.0, zoom: 3.0 - t * 0.06, turn: 0.05, tilt: 0.2, soft: 1.5, light: 0.26 }
+        r.sheet(1.15)
+        r.say("NO GAME ENGINE.", 332.0, 52.0, INK, if t < 1.0 { 1.0 } else { 0.0 }, 0.0)
+        r.say("NO IMAGES.", 332.0, 52.0, INK, if t >= 1.0 && t < 2.0 { 1.0 } else { 0.0 }, 0.0)
+        r.say("NO SOUND FILES.", 332.0, 52.0, INK, if t >= 2.0 && t < 3.0 { 1.0 } else { 0.0 }, 0.0)
+        if t >= 3.0 {
+            r.say("JUST", 196.0, 40.0, INK, 1.0, (t - 3.0) * 0.1)
+            r.vessels(word, 1.0e9, 18.5, t * 60.0 + r.a.g.thump * 12.0, r.a.g.thump, 1.0)
+        }
+        r.print()
+    }
+}
+
+/// The last instants of sound, as a line of light.
+fn Reel.wave_line(mut r: Reel, x: f32, y: f32, w: f32, h: f32) {
+    let n: u64 = 240
+    if r.ear.len() < 2400 { return }
+    let first = r.ear.len() - 2400
+    let px = x
+    let py = y
+    for i in 0..=n {
+        let u = i.to_f32() / n.to_f32()
+        let v = r.ear[std.num.min(first + i * 10, r.ear.len() - 1)]
+        let qx = x + w * u
+        let qy = y - v * h * (u * 3.1416).sin().sqrt()
+        if i > 0 {
+            r.k.beam(px, py, 16.0, qx, qy, 16.0, HOT, 0.16)
+            r.k.stroke(px, py, 2.0, qx, qy, 2.0, bloodstream.ink.rgb(1.7, 0.55, 0.42), 1.0, 0.8)
+        }
+        px = qx
+        py = qy
+    }
+}
+
+/// 9. The name, and where to get it.
+fn Reel.name(mut r: Reel) needs { std.sys.Stdio, std.tasks.Tasks } {
+    r.new_game(2, 0)
+    r.warm(3.0)
+    let n = r.shot(84.0, 10.0)
+    r.blow(0.9)
+    r.flash = 0.7
+    let a = bloodstream.ink.Lens { x: 645.0, y: 358.0, zoom: 1.36, tilt: 0.06, blur: 0.3 }
+    let b = bloodstream.ink.Lens { x: 645.0, y: 356.0, zoom: 1.16, tilt: 0.06, blur: 0.3 }
+    for i in 0..n {
+        let t = r.beats()
+        r.run(0.15 * (1.0 - (t - 3.0) * 0.25).clamp(0.0, 1.0), 1.0)
+        if t > 4.0 { r.heat = (r.heat - 0.01).max(0.0) }
+        if t > 7.4 { r.s.volume_to = 0.0 }
+        r.step()
+        r.world()
+        r.lens = glide(a, b, ease(t / 10.0))
+        r.sheet(1.0)
+        r.k.wash(bloodstream.ink.rgb(0.02, 0.0, 0.004), 0.30)
+        let beat = r.a.g.thump
+        r.k.stroke(40.0, 70.0, 70.0, 1240.0, 70.0, 70.0, BLACK, 0.80, 110.0)
+        r.k.stroke(140.0, 620.0, 60.0, 1140.0, 620.0, 60.0, BLACK, 0.80, 110.0)
+        trace(mut r.k, 110.0, 140.0, 1060.0, 84.0, r.a.g.beat, r.a.g.bpm, HOT, 0.62, false)
+        r.a.type.glow(mut r.k, "BLOODSTREAM", 640.0, 56.0, 92.0, HOT, 0.12 + beat * 0.16, 32.0, 17.0, .Middle)
+        r.a.type.write(mut r.k, "BLOODSTREAM", 640.0, 56.0, 92.0, bloodstream.ink.rgb(1.5 + beat * 0.6, 1.12, 1.04), 1.0, 4.3 + beat * 0.6, 17.0, .Middle)
+        r.say("A BLOODY TOWER DEFENSE, WRITTEN IN BLOOD", 566.0, 25.0, INK, r.shown(1.0, 99.0), 0.4)
+        r.say("FREE FOR MAC", 614.0, 15.0, INK, r.shown(2.0, 99.0), 0.6)
+        r.say("GITHUB.COM/RICKTHEGREATEST/BLOODSTREAM", 650.0, 20.0, GOLD, r.shown(2.0, 99.0), 0.3)
+        r.k.wash(BLACK, ((t - 8.2) * 0.9).clamp(0.0, 1.0))
+        r.print()
+    }
 }
 
 /// Where a pair of partners fits, as near as possible to a wanted spot.
@@ -93,79 +893,69 @@ fn nook(g: bloodstream.game.Game, wx: f32, wy: f32) -> (f32, f32) {
     best
 }
 
-pub fn film(sound_file: str) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } {
+/// `film SOUNDFILE [quick] [FROM TO]`: the trailer, or only the seconds asked for; `quick` is small.
+pub fn film(args: [str]) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } {
+    let sound_file = args[1].clone()
     if sound_file == "scout" { scout(); return }
-    let f = Film {
-        a: App.new(), k: bloodstream.ink.Canvas.new(1920, 1080), s: bloodstream.sound.Sound.new(), mix: Vec.filled<f32>(256 * 2, 0.0),
-        sound: [], px: Vec.filled<u8>(1920 * 1080 * 4, 255u8), frames: 0, left: 0, says: "", outro: 0.0, hand: false, x: 640.0, y: 330.0,
+    let quick = args.len() > 2 && args[2] == "quick"
+    let rest: u64 = if quick { 3 } else { 2 }
+    let from: u64 = if args.len() > rest { std.num.parse_u64(args[rest]) ?? 0 } else { 0 }
+    let to: u64 = if args.len() > rest + 1 { std.num.parse_u64(args[rest + 1]) ?? 999 } else { 999 }
+    let (big, high): (u64, u64) = if quick { (1920, 1080) } else { (3840, 2160) }
+    let (w, h): (u64, u64) = if quick { (1280, 720) } else { (1920, 1080) }
+    let worlds: Vec<bloodstream.ink.Canvas> = []
+    for _ in 0..3u64 { worlds.push(bloodstream.ink.Canvas.new(big, high)) }
+    let r = Reel {
+        a: App.new(), worlds, ready: Vec.filled<bool>(3, false), k: bloodstream.ink.Canvas.new(w, h), mono: mono(),
+        s: bloodstream.sound.Sound.new(), mix: Vec.filled<f32>(256 * 2, 0.0), ear: [], sound: [], px: Vec.filled<u8>(w * h * 4, 255u8), dice: bloodstream.flow.Dice.new(3u32),
+        lens: bloodstream.ink.Lens {}, frames: 0, from: from * 60, to: to * 60,
+        base: 32.0, at: 0, bpm: 72.0, heat: 0.0, robot: false, hud: false, slow: 1.0, jolt: 0.0, bars: 1.0, flash: 0.0,
     }
-    // 1. The title, over a body already fighting.
-    f.cut(0, 2600.0, 260, 3.2, "")
-    f.a.mode = TITLE
-    let door = part(0)
-    for i in 0..192u64 { f.hand = true; f.reach((900.0, 640.0), (door.x + 180.0, door.y + 60.0), (i.to_f32() - 50.0) / 90.0); f.shoot(false, false) }
-    // 2. Building: three cells and the first wave.
-    f.cut(0, 260.0, 0, 5.4, "GROW IMMUNE CELLS ALONG THE BLOODSTREAM")
-    f.hand = true
-    let (nx, ny) = nook(f.a.g, 430.0, 210.0)
-    let first = card(0)
-    let stops: [(f32, f32); 6] = [(640.0, 420.0), (first.x + 40.0, first.y + 30.0), (nx, ny), (nx + 46.0, ny + 6.0), (GO.x + 110.0, GO.y + 34.0), (GO.x + 260.0, 520.0)]
-    let i: u64 = 0
-    while f.left > 0 {
-        let leg = std.num.min(i / 48, 4)
-        f.reach(stops[leg], stops[leg + 1], (i - leg * 48).to_f32() / 40.0)
-        f.shoot(i % 48 == 42 && i / 48 < 4, false)
-        i += 1
-    }
-    // 3. Two grown cells become one, in the middle of a fight.
-    f.cut(0, 240.0, FUSE_AT, 8.6, "FUSE TWO GROWN CELLS INTO ONE OF FIFTEEN NEW ONES")
-    f.hand = true
-    let old = f.a.g.guards.clone()
-    f.a.g.guards.clear()
-    let (px, py) = nook(f.a.g, 560.0, 190.0)
-    f.a.g.energy = 3000.0
-    let _ = f.a.g.place(0, px, py)
-    let _ = f.a.g.place(5, px + 44.0, py + 4.0)
-    for n in 0..2u64 { let _ = f.a.g.raise(n, 0); let _ = f.a.g.raise(n, 1); f.a.g.guards[n].kick = 0.0; f.a.g.guards[n].age = 9.0 }
-    for t in old { if std.f32.hypot(t.x - px - 22.0, t.y - py) > 90.0 { f.a.g.guards.push(t) } }
-    f.a.g.retune()
-    f.a.g.sparks.clear()
-    f.a.g.shocks.clear()
-    f.a.g.energy = 640.0
-    let i: u64 = 0
-    let target = (px, py)
-    while f.left > 0 {
-        if i < 60 { f.reach((640.0, 470.0), (px, py), i.to_f32() / 50.0) }
-        if i == 70 { let b = option_box(f.a.sheet(), 0); target = (b.x + 150.0, b.y + 24.0) }
-        if i > 70 { f.reach((px, py), target, (i - 70).to_f32() / 50.0) }
-        if i == 200 { f.a.chosen = 0u32; f.hand = false }
-        f.shoot(i == 58 || i == 165, false)
-        i += 1
-    }
-    // 4. The body remembers.
-    f.cut(1, 420.0, 120, 3.4, "")
-    f.hand = true
-    f.a.g.offer = [9, 0, 4]
-    f.a.card_age = 0.0
-    let m = memory(1)
-    let i: u64 = 0
-    while f.left > 0 { f.reach((300.0, 560.0), (m.x + 150.0, m.y + 120.0), (i.to_f32() - 25.0) / 60.0); f.shoot(i == 140, false); i += 1 }
-    // 5 and 6. Two late fights.
-    f.cut(1, 420.0, LUNGS_AT, 7.0, "NO POWERS. ONLY YOUR TOWERS FIGHT")
-    while f.left > 0 { f.shoot(false, true) }
-    f.cut(2, 860.0, HEART_AT, 7.4, "KEEP THE HEART BEATING")
-    while f.left > 14 { f.shoot(false, true) }
-    // 7. The name, over the last fight.
-    f.outro = FRAME
-    f.left = 270
-    while f.left > 0 { f.shoot(false, true) }
-    try { std.sys.Fs.write(sound_file, f.sound)? } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("could not write the sound") }
-    std.sys.Stdio.eprintln("filmed ${f.frames} frames")
+    r.dread()
+    r.mark("army")
+    r.army()
+    r.mark("verbs")
+    r.verb("SWALLOW THEM.", 0, 1, 3, 1, 470.0, 300.0, bloodstream.cast.COCCUS, 26, 10.0, 0.4, wide(0.0, 20.0, 3.0, 0.08, 0.2), 3.0)
+    r.verb("SNARE THEM.", 1, 2, 3, 1, 380.0, 200.0, bloodstream.cast.VIRUS, 34, 0.0, 0.6, wide(0.0, 20.0, 2.8, -0.08, 0.2), 3.0)
+    r.skewer(2)
+    r.mark("fusion")
+    r.fusion()
+    r.mark("bloody")
+    r.bloody()
+    r.mark("montage")
+    r.played(0, 527)
+    r.fight(2.0, wide(420.0, 300.0, 1.5, 0.03, 0.12), wide(470.0, 320.0, 1.32, 0.0, 0.08), "3 LEVELS.", 556.0, false)
+    r.played(1, 398)
+    r.fight(2.0, wide(400.0, 250.0, 1.7, -0.05, 0.16), wide(470.0, 280.0, 1.45, 0.0, 0.10), "3 LEVELS.", 556.0, false)
+    let lungs = r.a.g.clone()
+    let mind = r.a.bot.clone()
+    r.played(2, 256)
+    r.fight(2.0, wide(700.0, 300.0, 1.4, 0.05, 0.16), wide(680.0, 340.0, 1.25, 0.0, 0.10), "3 LEVELS.", 556.0, false)
+    let chest = r.a.g.clone()
+    let other = r.a.bot.clone()
+    r.a.g = lungs
+    r.a.bot = mind
+    r.play_on(219)
+    r.fight(3.0, wide(640.0, 360.0, 1.0, 0.0, 0.0), wide(600.0, 350.0, 1.10, 0.0, 0.0), "60 WAVES.", 520.0, true)
+    r.fight(1.0, wide(330.0, 200.0, 2.5, 0.10, 0.2), wide(340.0, 210.0, 2.4, 0.08, 0.2), "", 520.0, false)
+    r.play_on(136)
+    r.fight(2.0, wide(380.0, 260.0, 1.9, -0.06, 0.2), wide(420.0, 300.0, 1.6, 0.0, 0.14), "60 WAVES.", 556.0, false)
+    r.a.g = chest
+    r.a.bot = other
+    r.play_on(31)
+    r.fight(2.0, wide(1060.0, 230.0, 2.6, 0.08, 0.2), wide(1010.0, 230.0, 2.2, 0.0, 0.2), "", 556.0, false)
+    r.play_on(322)
+    r.falter()
+    r.mark("written")
+    r.written()
+    r.mark("proof")
+    r.proof()
+    r.mark("name")
+    r.name()
+    r.mark("end")
+    try { std.sys.Fs.write(sound_file, r.sound)? } catch { std.sys.IoError { .. } => std.sys.Stdio.eprintln("could not write the sound") }
 }
-
-const FUSE_AT: u64 = 476
-const LUNGS_AT: u64 = 498
-const HEART_AT: u64 = 746
+fn Reel.mark(r: Reel, what: str) needs { std.sys.Stdio } { std.sys.Stdio.eprintln("${r.frames.to_f32() / 60.0} s: $what") }
 
 /// Lists how busy each moment is, to pick scenes from.
 fn scout() needs { std.sys.Stdio } {

@@ -17,6 +17,9 @@ pub const ROOM: f32 = 19.0
     slime: u32 = 0, medic: bool = false, dormant: bool = false,
     held: bool = false, group: u32 = 0, link: u64 = 0, gen: u64 = 0, timer: f32 = 0.0, pick: f32,
 }
+/// One thread of a net, from wall to wall. `id` is the cell that threw it, `reach` how far it could.
+@derive(Copy) pub struct Strand { id: u32, reach: f32, x0: f32, y0: f32, x1: f32, y1: f32 }
+@derive(Copy) struct Anchor { x: f32, y: f32, nx: f32, ny: f32, r: f32 }
 @derive(Copy) pub struct Guard {
     id: u32, kind: u64, x: f32, y: f32, level: u64 = 1, path: u64 = 0, spent: f32, wait: f32 = 0.0, lag: u64 = 0,
     aim: f32 = 0.0, kick: f32 = 0.0, sleep: f32 = 0.0, age: f32 = 0.0, belly: f32 = 0.0, e: u64 = 0, s: f32 = 0.0,
@@ -70,7 +73,9 @@ pub struct Game {
     lives: i32, energy: f32, unpaid: bool, gained: f32, interest: f32, endless: bool,
     /// Immune memory: how often each card was taken, and the three on offer now.
     known: Vec<u64>, offer: Vec<u64>,
-    share: Vec<f32>, drag: Vec<f32>,
+    share: Vec<f32>, drag: Vec<f32>, nets: Vec<Strand>,
+    /// How far each valve of the map is open now, 0 to 1.
+    gates: Vec<f32>,
     shake: f32, flash: f32, thump: f32, chain: u64, chain_age: f32, kills: u64, next_id: u32,
 }
 
@@ -81,6 +86,7 @@ pub fn Game.crowd(which: u64, seed: u32, reds: u64) -> Game {
     let map = bloodstream.map.Map.new(which)
     let flow = bloodstream.flow.Flow.new(map, reds, seed + 77u32)
     let n = map.edges.len()
+    let valves = map.valves.len()
     Game {
         which, map, flow, dice: bloodstream.flow.Dice.new(seed),
         beat: 0.0, bpm: 84.0, sixteenth: 0, time: 0.0, still: 0.0,
@@ -88,7 +94,7 @@ pub fn Game.crowd(which: u64, seed: u32, reds: u64) -> Game {
         due: [], wave: 0, wave_beat: 0.0, state: REST, rest: 1.0e9, seen: Vec.filled<bool>(bloodstream.cast.FOES, false), news: 99, news_age: 9.0,
         lives: LIVES, energy: match which { 0 => 240.0, 1 => 420.0, _ => 860.0 }, unpaid: false, gained: 0.0, interest: 0.0, endless: false,
         known: Vec.filled<u64>(bloodstream.cast.CARDS, 0), offer: [],
-        share: Vec.filled<f32>(n, 1.0), drag: Vec.filled<f32>(n, 1.0),
+        share: Vec.filled<f32>(n, 1.0), drag: Vec.filled<f32>(n, 1.0), nets: [], gates: Vec.filled<f32>(valves, 1.0),
         shake: 0.0, flash: 0.0, thump: 0.0, chain: 0, chain_age: 0.0, kills: 0, next_id: 1u32,
     }
 }
@@ -101,7 +107,7 @@ fn Game.ping(mut g: Game, kind: u32, x: f32, tone: u64, power: f32, at: f32) { i
 /// Why a cell cannot live here, or nothing when it can.
 pub fn Game.refuse(g: Game, x: f32, y: f32) -> Option<str> {
     if x < 24.0 || x > 1256.0 || y < 30.0 || y > FLOOR - 14.0 { return .Some("OUTSIDE THE BODY") }
-    if gap(x, y, g.map.heart.x, g.map.heart.y) < 96.0 { return .Some("TOO CLOSE TO THE HEART") }
+    if g.map.beats() && (g.map.shore(x, y) < 17.0 || gap(x, y, g.map.heart.x, g.map.heart.y - g.map.size * 0.04) < g.map.size * 1.015) { return .Some("TOO CLOSE TO THE HEART") }
     if g.map.wall(x, y) < ROOM { return .Some("NOT INSIDE A VESSEL") }
     for t in g.guards { if gap(x, y, t.x, t.y) < ROOM * 2.0 { return .Some("NO ROOM") } }
     .None
@@ -162,6 +168,76 @@ fn Game.retune(mut g: Game) {
             g.drag[t.e] = (g.drag[t.e] * (0.5 + k * 0.6)).max(0.35)
         }
     }
+    g.knit()
+}
+
+/// Keeps the nets up to date: drops those of cells that left or changed, throws the missing ones.
+fn Game.knit(mut g: Game) {
+    let kept: Vec<Strand> = []
+    for n in g.nets { for t in g.guards { if t.id == n.id && t.stat.form == bloodstream.cast.WEB && t.stat.range == n.reach { kept.push(n) } } }
+    g.nets = kept
+    for i in 0..g.guards.len() {
+        let t = g.guards[i]
+        if t.stat.form != bloodstream.cast.WEB { continue }
+        let has = false
+        for n in g.nets { if n.id == t.id { has = true; break } }
+        if !has { g.throw_net(t) }
+    }
+}
+
+/// Spans threads over all the blood a cell can reach. Every thread starts and ends on a real wall,
+/// so a crossing is netted from side to side, and no thread stops halfway in an open mouth.
+fn Game.throw_net(mut g: Game, t: Guard) {
+    let reach = t.stat.range
+    let all: Vec<Anchor> = []
+    for e in 0..g.map.edges.len() {
+        let v = g.map.edges[e]
+        for k in 0..v.count {
+            if k % 3 != 0 || k.to_f32() * bloodstream.map.STEP > v.mouth { continue }
+            let n = g.map.nodes[v.first + k]
+            if gap(n.x, n.y, t.x, t.y) > reach * 1.25 + n.r { continue }
+            for side in [1.0f32, -1.0] {
+                let a = Anchor { x: n.x + n.nx * n.r * side, y: n.y + n.ny * n.r * side, nx: -n.nx * side, ny: -n.ny * side, r: n.r }
+                // A side that opens into another vessel is not a wall.
+                if gap(a.x, a.y, t.x, t.y) > reach * 1.25 || g.map.wall(a.x - a.nx * 3.0, a.y - a.ny * 3.0) < 0.5 { continue }
+                let twin = false
+                for o in all { if gap(o.x, o.y, a.x, a.y) < 7.0 { twin = true; break } }
+                if !twin { all.push(a) }
+            }
+        }
+    }
+    let done: Vec<(u64, u64)> = []
+    for i in 0..all.len() {
+        let a = all[i]
+        if gap(a.x, a.y, t.x, t.y) > reach * 1.10 { continue }
+        let best: Option<u64> = .None
+        let least: f32 = 1.0e9
+        // Straight across if possible; where a mouth leaves no wall opposite, slantwise.
+        for (straight, square, far) in [(0.72f32, 0.40f32, 3.4f32), (0.42, 0.12, 4.4)] { if best is .None { for j in 0..all.len() {
+            let b = all[j]
+            let d = gap(a.x, a.y, b.x, b.y)
+            if j == i || d < a.r || d > a.r * far { continue }
+            let ux = (b.x - a.x) / d
+            let uy = (b.y - a.y) / d
+            let out = ux * a.nx + uy * a.ny
+            let into = -(ux * b.nx + uy * b.ny)
+            if out < straight || into < square { continue }
+            // A little disorder keeps it a net and not a ladder.
+            let score = d + ((t.id * 37u32 + i.to_u32() * 101u32 + j.to_u32() * 59u32) % 29u32).to_f32()
+            if score >= least { continue }
+            let open = true
+            for q in [0.25f32, 0.5, 0.75] { if g.map.wall(a.x + (b.x - a.x) * q, a.y + (b.y - a.y) * q) > -2.0 { open = false } }
+            if open { least = score; best = .Some(j) }
+        } } }
+        let .Some(j) = best else { continue }
+        let pair = (std.num.min(i, j), std.num.max(i, j))
+        let twice = false
+        for p in done { if p == pair { twice = true; break } }
+        if twice { continue }
+        done.push(pair)
+        let b = all[j]
+        g.nets.push(Strand { id: t.id, reach, x0: a.x, y0: a.y, x1: b.x, y1: b.y })
+    }
 }
 
 pub fn Game.guard_at(g: Game, x: f32, y: f32) -> Option<u64> {
@@ -200,6 +276,28 @@ pub fn Game.mates(g: Game, i: u64) -> Vec<u64> {
         let o = g.guards[j]
         if j != i && o.kind < bloodstream.cast.FIGHTERS && o.kind != t.kind && o.level == 3 && gap(t.x, t.y, o.x, o.y) <= bloodstream.cast.FUSE_REACH { out.push(j) }
     }
+    out
+}
+
+/// Neighbours cell `i` could fuse with later, once both are fully grown. The nearest to ready first.
+pub fn Game.kin(g: Game, i: u64) -> Vec<u64> {
+    let out: Vec<u64> = []
+    let t = g.guards[i]
+    if t.kind >= bloodstream.cast.FIGHTERS { return out }
+    for level in [3u64, 2, 1] {
+        for j in 0..g.guards.len() {
+            let o = g.guards[j]
+            if j == i || o.level != level || o.kind >= bloodstream.cast.FIGHTERS || o.kind == t.kind || t.level == 3 && o.level == 3 { continue }
+            if gap(t.x, t.y, o.x, o.y) <= bloodstream.cast.FUSE_REACH { out.push(j) }
+        }
+    }
+    out
+}
+
+/// Every pair that can fuse right now, each named once.
+pub fn Game.ready(g: Game) -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for i in 0..g.guards.len() { if g.guards[i].level == 3 { for j in g.mates(i) { if j > i { out.push((i, j)) } } } }
     out
 }
 
@@ -331,7 +429,10 @@ pub fn Game.next_wave(mut g: Game) -> bool {
         let id = g.next_id
         g.next_id += 1u32
         for i in 0..q.count {
-            let door: u64 = if q.door < 9 { q.door } else { turn % g.map.entries.len() }
+            // The first two waves send only a few through a way that has just been found.
+            let ways = g.ways(g.wave)
+            let old = g.ways(std.num.max(g.wave, 3) - 2)
+            let door: u64 = if q.door < 9 { q.door } else if old < ways && turn % 6 != 5 { turn % 6 % old } else if old < ways { old } else { turn % ways }
             turn += 1
             g.due.push(Due { at: q.at + i.to_f32() * q.gap, kind: q.kind, door, group: id, link: i, slime: q.slime, medic: q.medic, dormant: q.dormant })
         }
@@ -342,6 +443,18 @@ pub fn Game.next_wave(mut g: Game) -> bool {
 
 /// After the last wave the infection can go on for as long as the heart holds.
 pub fn Game.go_endless(mut g: Game) { g.endless = true; g.state = REST; g.rest = 20.0; g.unpaid = true; g.pay() }
+
+/// How many ways in wave `n` can use.
+pub fn Game.ways(g: Game, n: u64) -> u64 { std.num.min(bloodstream.cast.ways(g.which, n), g.map.entries.len()) }
+
+/// Which ways in wave `n` uses.
+pub fn Game.doors(g: Game, n: u64) -> Vec<bool> {
+    let out = Vec.filled<bool>(g.map.entries.len(), false)
+    for q in bloodstream.cast.wave(g.which, n) {
+        if q.door < 9 { out[q.door % out.len()] = true } else { for i in 0..g.ways(n) { out[i] = true } }
+    }
+    out
+}
 
 // ---- invaders ----------------------------------------------------------------------------------
 
@@ -706,7 +819,7 @@ fn Game.act(mut g: Game, i: u64, at: f32) -> bool {
 /// One sixteenth note. `at` is how far into this step it falls, for exact sound.
 fn Game.tick(mut g: Game, at: f32) {
     let k = g.sixteenth
-    if k % 4 == 0 { g.thump = 1.0; g.ping(P_BEAT, g.map.heart.x, k / 4, 1.0, at) }
+    if k % 4 == 0 { g.thump = 1.0; g.ping(P_BEAT, 640.0, k / 4, 1.0, at) }
     g.ping(P_STEP, 640.0, k, 1.0, at)
     if g.state >= WON { return }
     for i in 0..g.guards.len() {
@@ -809,7 +922,8 @@ pub fn Game.step(mut g: Game, real: f32) {
         }
     }
 
-    g.flow.step(g.map, g.share, g.drag, g.beat, dt)
+    for i in 0..g.gates.len() { let v = g.map.valves[i]; g.gates[i] = bloodstream.flow.gate(g.beat, g.map.at(v.e, v.s).arc) }
+    g.flow.step(g.map, g.share, g.drag, g.gates, g.beat, dt)
     g.move_foes(dt, beats)
     g.move_grabs(dt)
     g.move_shots(dt)
@@ -867,7 +981,11 @@ fn Game.move_foes(mut g: Game, dt: f32, beats: f32) {
         if f.frozen > 0.0 { slow = 0.0 }
         f.slow += (slow - f.slow) * (dt * 10.0).min(1.0)
         let n = g.map.at(f.e, f.s)
-        f.s += b.speed * f.slow * bloodstream.flow.surge(g.beat - n.arc) * dt
+        // A shut valve stops the blood that carries them. When it opens they go on in a bunch; only
+        // the largest push on regardless.
+        let hold = g.map.hold(g.gates, f.e, f.s, 1.3)
+        if b.boss { hold = hold.max(0.55) }
+        f.s = (f.s + b.speed * f.slow * hold * bloodstream.flow.surge(g.beat - n.arc, n.arc) * dt).max(0.0)
         if f.s >= g.map.edges[f.e].len {
             let to = bloodstream.flow.onward(g.map, g.share, f.e, f.pick)
             if to < 0 {
@@ -902,8 +1020,7 @@ fn Game.move_foes(mut g: Game, dt: f32, beats: f32) {
             f.timer += beats
             if f.timer > 3.5 + f.pick * 4.0 {
                 let red = g.flow.nearest(f.x, f.y, 14.0)
-                if red is .Some(r) {
-                    g.flow.lose(g.map, r)
+                if red is .Some(_) {
                     f.kind = bloodstream.cast.SICK
                     f.timer = 0.0
                     f.gen += 1
