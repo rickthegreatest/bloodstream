@@ -1,7 +1,7 @@
 /// Bloodstream: a tower defense inside a human body. Every line is Blood; it talks straight to macOS.
 Package {
     name: "bloodstream"
-    version: "1.0.2"
+    version: "1.0.3"
     toolchain: "0.0.26"
     src: "src"
     entry: "bloodstream.main"

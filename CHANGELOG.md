@@ -1,5 +1,16 @@
 # Changes
 
+## 1.0.3 (30 December 2026)
+
+- Blood and invaders lie in the veins: whatever reaches the edge of a wall is cut off by it and goes
+  under it, all along every vein of every map and where the veins close at the heart. It used to fade
+  out there, or lie on the edge.
+- The flaps of the valves lie over blood and invaders, which now go between them. Some of the blood
+  swirls through the pocket behind a flap, as it does in a real vein.
+- Nothing slips through a valve any more in the moment it shuts.
+- The trailer shows the logo of Blood itself, drawn from its outlines.
+- The moving picture in the README runs at 60 frames per second.
+
 ## 1.0.2 (29 December 2026)
 
 - A calmer trailer: one heartbeat from start to end, a camera that drifts along with the blood, and

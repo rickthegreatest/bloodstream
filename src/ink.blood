@@ -5,7 +5,7 @@ namespace bloodstream.ink
 
 pub const WIDE: f32 = 1280.0
 pub const TALL: f32 = 720.0
-pub const PLANES: u64 = 7
+pub const PLANES: u64 = 8
 
 const CAP: u32 = 0
 const GLOW: u32 = 1
@@ -17,6 +17,8 @@ const GON: u32 = 6
 const GLASS: u32 = 7
 const WASH: u32 = 8
 const ART: u32 = 9
+const RIM: u32 = 10
+const SHAPE: u32 = 11
 
 @derive(Copy) pub struct Rgb { r: f32, g: f32, b: f32 }
 pub fn rgb(r: f32, g: f32, b: f32) -> Rgb { Rgb { r, g, b } }
@@ -176,6 +178,26 @@ pub fn Canvas.blob(mut c: Canvas, parts: [Part], f: Flesh) {
     c.push(k, x0 - reach, y0 - reach, x1 + reach, y1 + reach)
 }
 
+/// Any flat shape, given as the edges of its outline; a hole runs the other way round. It is there
+/// up to `front` across, a wavy edge as wide as `wave` that moves with `time`.
+pub fn Canvas.shape(mut c: Canvas, edges: [Part], ink: Rgb, a: f32, front: f32, wave: f32, time: f32) {
+    let s = c.scale
+    let first = c.parts.len()
+    let x0: f32 = 1.0e9
+    let y0: f32 = 1.0e9
+    let x1: f32 = -1.0e9
+    let y1: f32 = -1.0e9
+    for p in edges {
+        let q = Part { x0: (p.x0 + c.dx) * s, y0: (p.y0 + c.dy) * s, r0: 0.0, x1: (p.x1 + c.dx) * s, y1: (p.y1 + c.dy) * s, r1: 0.0 }
+        x0 = x0.min(q.x0)
+        y0 = y0.min(q.y0)
+        x1 = x1.max(q.x0)
+        y1 = y1.max(q.y0)
+        c.parts.push(q)
+    }
+    c.push(Cmd { kind: SHAPE, c: ink, a, p: front * s, q: wave * s, s: time, first, count: edges.len() }, x0 - 2.0, y0 - 2.0, x1 + 2.0, y1 + 2.0)
+}
+
 /// A rounded panel, fading from `top` to `low`, with an optional bright border.
 pub fn Canvas.panel(mut c: Canvas, x: f32, y: f32, w: f32, h: f32, round: f32, top: Rgb, low: Rgb, a: f32, border: f32) {
     let s = c.scale
@@ -202,6 +224,12 @@ pub fn Canvas.gon(mut c: Canvas, x: f32, y: f32, r: f32, sides: f32, turn: f32, 
 /// Lays the vessel walls' shading and gloss over everything drawn so far.
 pub fn Canvas.glass(mut c: Canvas) {
     c.push(Cmd { kind: GLASS, c: c.mood.gloss }, 0.0, 0.0, c.w.to_f32(), c.h.to_f32())
+}
+/// Lays the walls of the veins, and all that lies around them, over whatever was drawn there. What
+/// is in a vein is cut off by the edge of the wall and so lies in it, also where the vein closes
+/// and the blood goes in under its lip. Comes after `glass`, for the walls shine already.
+pub fn Canvas.rim(mut c: Canvas) {
+    c.push(Cmd { kind: RIM, c: c.mood.gloss }, 0.0, 0.0, c.w.to_f32(), c.h.to_f32())
 }
 /// Covers the picture with a colour.
 /// The sculpted heart with its middle at (x, y), `r` units to its own unit. `pale` drains its
@@ -277,6 +305,11 @@ pub fn swell(mood: Mood, arc: f32) -> f32 {
     std.simd.f32x8.load_slice(base, at) * sp(c[0]) + std.simd.f32x8.load_slice(base, at + 1) * sp(c[1])
         + std.simd.f32x8.load_slice(base, at + down) * sp(c[2]) + std.simd.f32x8.load_slice(base, at + down + 1) * sp(c[3])
 }
+
+/// How far inside the outline of a vein its wall ends and the blood begins, in units.
+const RIND: f32 = 5.4
+/// So far inside no wall ever comes, however narrow the vein is just now.
+const INSIDE: f32 = -21.0
 
 /// A step between two blocks of eight pixels that would show, in pixels.
 const NOTCH: f32 = 0.60
@@ -578,6 +611,42 @@ fn row_ring(k: Cmd, y: f32, w: u64, mut out: [f32], row: u64) {
     }
 }
 
+/// Adds up exactly how much of every pixel lies inside the outline.
+fn row_shape(k: Cmd, parts: [Part], top: f32, w: u64, mut out: [f32], row: u64) {
+    let sum: Vec<f32> = Vec.filled<f32>(k.right - k.left + 2, 0.0)
+    let from = k.left.to_f32()
+    let wide = (k.right - k.left).to_f32()
+    for i in k.first..k.first + k.count {
+        let p = parts[i]
+        if p.y0 == p.y1 || p.y0.min(p.y1) >= top + 1.0 || p.y0.max(p.y1) <= top { continue }
+        let sign: f32 = if p.y0 < p.y1 { 1.0 } else { -1.0 }
+        let slope = (p.x1 - p.x0) / (p.y1 - p.y0)
+        let ya = p.y0.min(p.y1).max(top)
+        let yb = p.y0.max(p.y1).min(top + 1.0)
+        // In steps of at most a pixel sideways, each of them all but straight up.
+        let xa = p.x0 + (ya - p.y0) * slope - from
+        let xb = p.x0 + (yb - p.y0) * slope - from
+        let steps = (xb - xa).abs().to_u64() + 1
+        let share = (yb - ya) * sign / steps.to_f32()
+        for n in 0..steps {
+            let x = (xa + (xb - xa) * (n.to_f32() + 0.5) / steps.to_f32()).clamp(0.0, wide)
+            let at = x.to_u64()
+            let part = x - at.to_f32()
+            sum[at] += share * (1.0 - part)
+            sum[at + 1] += share * part
+        }
+    }
+    let wavy = k.p + ((top * 0.26 / k.q.max(1.0) + k.s * 2.4).sin() + 0.35 * (top * 0.55 / k.q.max(1.0) - k.s * 3.1).sin()) * k.q
+    let inside: f32 = 0.0
+    for x in k.left..k.right {
+        inside += sum[x - k.left]
+        let a = inside.abs().min(1.0) * k.a * (wavy - x.to_f32()).clamp(0.0, 1.0)
+        if a <= 0.002 { continue }
+        out[row + x] += (k.c.r - out[row + x]) * a
+        out[row + w + x] += (k.c.g - out[row + w + x]) * a
+        out[row + w * 2 + x] += (k.c.b - out[row + w * 2 + x]) * a
+    }
+}
 fn row_gon(k: Cmd, y: f32, w: u64, mut out: [f32], row: u64) {
     let steps = std.simd.f32x8.from_array(STEPS)
     let dy = y - k.y0
@@ -685,15 +754,72 @@ fn row_wash(k: Cmd, w: u64, mut out: [f32], row: u64) {
     for i in 0..w / 8 { over(mut out, row + i * 8, w, sp(k.c.r), sp(k.c.g), sp(k.c.b), sp(k.a)) }
 }
 
+/// Puts back the walls as they were before anything was drawn: `wall` holds this strip of them.
+fn lay_rim(base: [f32], lean: [f32], wide: [f32], drag: bloodstream.heart.Drag, mood: Mood, scale: f32, k: Cmd, wall: [f32], y: u64, w: u64, h: u64, ox: i64, mut out: [f32], row: u64) {
+    if wall.is_empty() { return }
+    let from = y * w * PLANES
+    let down = w * PLANES
+    let one = sp(1.0)
+    let none = sp(0.0)
+    for i in 0..w / 8 {
+        let to = i * 8
+        let x = shifted(to, ox, w - 8)
+        let shade = one
+        let gloss = none
+        let edge = one
+        // Everything but the inside of a vein is wall.
+        if lean[y * (w / 8) * 4 + (w / 8) * 3 + x / 8] >= 1.5 {
+            // Well inside there is nothing to cover.
+            if base[from + w * 7 + x] < INSIDE && base[from + w * 7 + x + 7] < INSIDE { continue }
+            let moved = drift(lean, wide, drag, mood, scale, x, y, w, h)
+            let far = std.simd.f32x8.load_slice(base, from + w * 7 + x)
+            shade = std.simd.f32x8.load_slice(base, from + w * 5 + x)
+            gloss = std.simd.f32x8.load_slice(base, from + w * 6 + x)
+            if moved is .Some((fx, fy, hx, hy)) {
+                if hx.abs() + hy.abs() > NOTCH {
+                    for p in 0..8u64 {
+                        let t = p.to_f32() * 0.125
+                        let px = (fx + p.to_f32() - hx * t).clamp(0.0, (w - 2).to_f32())
+                        let py = (fy - hy * t).clamp(0.0, (h - 2).to_f32())
+                        let (at, c) = spread(px, py, w)
+                        let a = ((base[at + w * 7] * c[0] + base[at + w * 7 + 1] * c[1] + base[at + down + w * 7] * c[2] + base[at + down + w * 7 + 1] * c[3] + RIND) * scale).clamp(0.0, 1.0)
+                        if a <= 0.0 { continue }
+                        let dark = base[at + w * 5] * c[0] + base[at + w * 5 + 1] * c[1] + base[at + down + w * 5] * c[2] + base[at + down + w * 5 + 1] * c[3]
+                        let shine = base[at + w * 6] * c[0] + base[at + w * 6 + 1] * c[1] + base[at + down + w * 6] * c[2] + base[at + down + w * 6 + 1] * c[3]
+                        out[row + to + p] += (wall[row + to + p] * dark + shine * k.c.r - out[row + to + p]) * a
+                        out[row + w + to + p] += (wall[row + w + to + p] * dark + shine * k.c.g - out[row + w + to + p]) * a
+                        out[row + w * 2 + to + p] += (wall[row + w * 2 + to + p] * dark + shine * k.c.b - out[row + w * 2 + to + p]) * a
+                    }
+                    continue
+                }
+                let (at, c) = spread(fx, fy, w)
+                far = between(base, at + w * 7, down, c)
+                shade = between(base, at + w * 5, down, c)
+                gloss = between(base, at + w * 6, down, c)
+            }
+            edge = ((far + sp(RIND)) * sp(scale)).max(none).min(one)
+        }
+        let r = std.simd.f32x8.load_slice(out, row + to)
+        let g = std.simd.f32x8.load_slice(out, row + w + to)
+        let b = std.simd.f32x8.load_slice(out, row + w * 2 + to)
+        (r + (std.simd.f32x8.load_slice(wall, row + to) * shade + gloss * sp(k.c.r) - r) * edge).store_slice(mut out, row + to)
+        (g + (std.simd.f32x8.load_slice(wall, row + w + to) * shade + gloss * sp(k.c.g) - g) * edge).store_slice(mut out, row + w + to)
+        (b + (std.simd.f32x8.load_slice(wall, row + w * 2 + to) * shade + gloss * sp(k.c.b) - b) * edge).store_slice(mut out, row + w * 2 + to)
+    }
+}
+
 fn strip(cmds: [Cmd], parts: [Part], arts: [bloodstream.heart.Art], base: [f32], lean: [f32], wide: [f32], drag: bloodstream.heart.Drag, mood: Mood, scale: f32, ix: u64, rows: u64, w: u64, h: u64, ox: i64, oy: i64, mut out: [f32]) {
     let first = ix * rows
     let n = out.len() / (w * 3)
     for j in 0..n { lay_base(base, lean, wide, drag, mood, scale, shifted(first + j, oy, h - 1), w, h, ox, mut out, j * w * 3) }
-    lay_shapes(cmds, parts, arts, base, lean, wide, drag, mood, scale, ix, rows, w, h, ox, oy, mut out)
+    // The walls as they are now, to lay over what will flow behind them.
+    let wall: Vec<f32> = []
+    for k in cmds { if k.kind == RIM { wall = Vec.filled<f32>(out.len(), 0.0); for i in 0..out.len() / 8 { std.simd.f32x8.load_slice(out, i * 8).store_slice(mut wall, i * 8) }; break } }
+    lay_shapes(cmds, parts, arts, base, lean, wide, drag, mood, scale, wall, ix, rows, w, h, ox, oy, mut out)
 }
 
 /// Everything drawn on top of the still picture, in order.
-fn lay_shapes(cmds: [Cmd], parts: [Part], arts: [bloodstream.heart.Art], base: [f32], lean: [f32], wide: [f32], drag: bloodstream.heart.Drag, mood: Mood, scale: f32, ix: u64, rows: u64, w: u64, h: u64, ox: i64, oy: i64, mut out: [f32]) {
+fn lay_shapes(cmds: [Cmd], parts: [Part], arts: [bloodstream.heart.Art], base: [f32], lean: [f32], wide: [f32], drag: bloodstream.heart.Drag, mood: Mood, scale: f32, wall: [f32], ix: u64, rows: u64, w: u64, h: u64, ox: i64, oy: i64, mut out: [f32]) {
     let first = ix * rows
     let n = out.len() / (w * 3)
     for k in cmds {
@@ -709,8 +835,10 @@ fn lay_shapes(cmds: [Cmd], parts: [Part], arts: [bloodstream.heart.Art], base: [
                 BOX => row_box(k, fy, w, mut out, row)
                 RING => row_ring(k, fy, w, mut out, row)
                 GON => row_gon(k, fy, w, mut out, row)
+                SHAPE => row_shape(k, parts, y.to_f32(), w, mut out, row)
                 ART => row_art(k, arts, mood.pose, drag, ox, oy, fy, w, mut out, row)
                 GLASS => lay_glass(base, lean, wide, drag, mood, scale, k, shifted(y, oy, h - 1), w, h, ox, mut out, row)
+                RIM => lay_rim(base, lean, wide, drag, mood, scale, k, wall, shifted(y, oy, h - 1), w, h, ox, mut out, row)
                 _ => row_wash(k, w, mut out, row)
             }
         }

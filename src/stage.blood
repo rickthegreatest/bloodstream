@@ -430,41 +430,47 @@ fn omens(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game, t: f32) {
 }
 
 /// Valves in the veins of the arm: two soft pockets against the wall. Blood on its way to the heart
-/// presses them aside, and their free edges flutter in the stream; when it wants to run back it
-/// fills them, and they close the vein.
+/// presses them aside and shoots through between them; when it wants to run back it fills them, and
+/// they close the vein. They reach from wall to wall, so nothing in the vein ever covers them.
 fn valves(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game) {
     for i in 0..g.map.valves.len() {
         let v = g.map.valves[i]
         let open = g.gates[i]
-        let r = g.map.at(v.e, v.s).r
         // Whoever is in between keeps it from shutting.
         let wedge: f32 = 0.0
-        for f in g.foes { if f.e == v.e && !f.held && f.s > v.s - 34.0 && f.s < v.s + f.size { wedge = wedge.max(f.o.abs() * 0.5 + f.size / r) } }
-        let skin = c(0.74, 0.25, 0.23)
+        for f in g.foes {
+            if f.e != v.e || f.held || f.s < v.s - 40.0 || f.s > v.s + f.size { continue }
+            let n = g.map.at(f.e, f.s)
+            wedge = wedge.max((((f.x - n.x) * n.nx + (f.y - n.y) * n.ny).abs() + f.size * 0.9) / n.r)
+        }
+        let skin = c(0.80, 0.29, 0.26)
         for side in [1.0f32, -1.0] {
-            // How far the free edge stays from the middle of the vein.
-            let rim = (0.03 + 0.73 * open + 0.025 * open * (g.time * 11.0 + v.s + side * 1.3).sin()).max(wedge.min(0.80))
+            let edge = (bloodstream.map.rim(open) + 0.022 * open * (g.time * 11.0 + v.s + side * 1.3).sin()).max(wedge.min(0.92))
             let last = (0.0f32, 0.0f32)
-            for i in 0..=16u64 {
-                let u = i.to_f32() / 16.0
+            let cusp: Vec<bloodstream.ink.Part> = []
+            let gleam: Vec<bloodstream.ink.Part> = []
+            for i in 0..=18u64 {
+                let u = i.to_f32() / 18.0
                 let n = g.map.at(v.e, v.s - bloodstream.map.FLAP * (1.0 - u))
-                // A bow away from the wall; over the last stretch the two lie against each other.
-                let t = (u / 0.78).min(1.0)
-                let bow = t * t * (3.0 - 2.0 * t)
-                let wall = side * n.r * 1.0
-                let o = wall + (side * n.r * rim - wall) * bow
+                let wall = side * n.r
+                let o = wall * bloodstream.map.flap(u, edge)
                 let x = n.x + n.nx * o
                 let y = n.y + n.ny * o
                 if i > 0 {
-                    // The pocket between flap and wall, thinner towards the free edge.
+                    // The thin skin over the pocket: what swirls behind it shows through.
                     let mid = (o + wall) * 0.5
-                    k.stroke(x, y, 2.6, n.x + n.nx * mid, n.y + n.ny * mid, 2.8, skin.dim(0.72), 0.30 - 0.12 * u, 5.0)
-                    k.stroke(n.x + n.nx * mid, n.y + n.ny * mid, 2.8, n.x + n.nx * wall, n.y + n.ny * wall, 3.0, skin.dim(0.50), 0.34 - 0.12 * u, 5.0)
-                    k.stroke(last.0, last.1, 3.2 - 1.7 * u, x, y, 3.1 - 1.7 * u, skin, 0.30 + 0.62 * u.sqrt(), 2.2)
-                    k.stroke(last.0 - 0.7, last.1 - 0.9, 0.6, x - 0.7, y - 0.9, 0.6, c(1.15, 0.60, 0.52), 0.50 * u, 1.2)
+                    let thin = 1.0 - 0.75 * ((u - 0.70) / 0.30).clamp(0.0, 1.0)
+                    k.stroke(x, y, 2.6, n.x + n.nx * mid, n.y + n.ny * mid, 2.8, skin.dim(0.62), 0.30 * thin, 4.0)
+                    k.stroke(n.x + n.nx * mid, n.y + n.ny * mid, 2.8, n.x + n.nx * wall, n.y + n.ny * wall, 3.0, skin.dim(0.46), 0.32 * thin, 4.0)
+                    // Its shadow on the stream.
+                    k.stroke(last.0 - n.nx * side * 3.6, last.1 - n.ny * side * 3.6, 2.2, x - n.nx * side * 3.6, y - n.ny * side * 3.6, 2.2, c(0.05, 0.0, 0.004), 0.22 * u, 4.0)
+                    cusp.push(bloodstream.ink.limb(last.0, last.1, 3.7 - 1.7 * u, x, y, 3.6 - 1.7 * u))
+                    if u > 0.15 && u < 0.97 { gleam.push(bloodstream.ink.limb(last.0 - 0.8, last.1 - 1.0, 0.8, x - 0.8, y - 1.0, 0.8)) }
                 }
                 last = (x, y)
             }
+            k.blob(cusp, bloodstream.ink.Flesh { body: skin, rim: skin.dim(0.72), edge: 1.8, melt: 1.0 })
+            k.blob(gleam, bloodstream.ink.Flesh { body: c(1.20, 0.66, 0.58), rim: c(1.20, 0.66, 0.58), alpha: 0.55, edge: 0.8, melt: 1.0 })
         }
     }
 }
@@ -548,7 +554,7 @@ fn effects(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game) {
 
 /// Fibres a platelet throws across the stream.
 fn web(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game, t: bloodstream.game.Guard) {
-    let ink = if t.kind == bloodstream.cast.PLATE { if t.path == 2 { c(0.75, 1.0, 0.35) } else { c(1.0, 0.86, 0.72) } } else { c(0.34, 0.20, 0.12) }
+    let ink = thread(t)
     let fade: f32 = if t.sleep > 0.0 { 0.12 } else { 0.42 + t.kick * 0.35 }
     let i: u64 = 0
     for n in g.nets {
@@ -563,8 +569,14 @@ fn web(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game, t: bloodstream.g
         k.stroke(n.x0, n.y0, 1.5, mx, my, 0.8, ink, fade, 0.9)
         k.stroke(mx, my, 0.8, n.x1, n.y1, 1.5, ink, fade, 0.9)
     }
+}
+/// The arm with which a cell holds its net: over the wall and down into the blood.
+fn arm(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game, t: bloodstream.game.Guard) {
     let near = g.map.at(t.e, t.s)
-    k.stroke(t.x, t.y, 3.0, near.x, near.y, 1.2, ink, fade * 0.8, 1.0)
+    k.stroke(t.x, t.y, 3.0, near.x, near.y, 1.2, thread(t), (if t.sleep > 0.0 { 0.12f32 } else { 0.42 + t.kick * 0.35 }) * 0.8, 1.0)
+}
+fn thread(t: bloodstream.game.Guard) -> bloodstream.ink.Rgb {
+    if t.kind == bloodstream.cast.PLATE { if t.path == 2 { c(0.75, 1.0, 0.35) } else { c(1.0, 0.86, 0.72) } } else { c(0.34, 0.20, 0.12) }
 }
 
 // ---- everything --------------------------------------------------------------------------------
@@ -599,7 +611,6 @@ pub fn world(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game) {
             k.cell(r.x + tx * size, r.y + ty * size, r.size, flat, r.turn, c(red.r * lum * r.tone, red.g * lum, red.b * lum), 1.0)
         }
     }
-    valves(mut k, g)
     omens(mut k, g, t)
     for q in g.guards { if q.stat.form == bloodstream.cast.WEB { web(mut k, g, q) } }
     k.glass()
@@ -609,6 +620,10 @@ pub fn world(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game) {
         let f = carried(one, h, size, pose)
         invader(mut k, f, t)
     }
+    // Whatever is in a vein lies behind the edge of its wall.
+    k.rim()
+    for q in g.guards { if q.stat.form == bloodstream.cast.WEB { arm(mut k, g, q) } }
+    valves(mut k, g)
     for one in g.foes {
         if one.held { continue }
         let f = carried(one, h, size, pose)

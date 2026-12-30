@@ -28,7 +28,7 @@ pub fn Canvas.film(mut c: Canvas, world: Canvas, lens: Lens) needs { std.tasks.T
 fn project(mut to: [f32], px: [f32], haze: [f32], far: [f32], z: Sizes, ripples: [Ripple], lens: Lens, cmds: [Cmd], parts: [Part], base: [f32], lean: [f32], drag: bloodstream.heart.Drag, mood: Mood, scale: f32, rows: u64, w: u64, h: u64) needs { std.tasks.Tasks } {
     std.tasks.par_for_chunks_mut(mut to, w * 3 * rows) { ix, mut out =>
         look(px, haze, far, z, ripples, lens, ix, rows, w, mut out)
-        lay_shapes(cmds, parts, [], base, lean, [], drag, mood, scale, ix, rows, w, h, 0, 0, mut out)
+        lay_shapes(cmds, parts, [], base, lean, [], drag, mood, scale, [], ix, rows, w, h, 0, 0, mut out)
     }
 }
 

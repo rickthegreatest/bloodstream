@@ -95,7 +95,8 @@ test "valves shut on time and hold blood and invaders up" {
     let waited: u64 = 0
     for _ in 0..60 * 40 {
         let was: Vec<(u64, f32)> = []
-        for r in g.flow.reds { was.push((r.e, r.s)) }
+        // What swirls behind a flap has been through already.
+        for r in g.flow.reds { was.push((if r.eddy > 0.0 { 999u64 } else { r.e }, r.s)) }
         let foes: Vec<(u32, u64, f32)> = []
         for f in g.foes { foes.push((f.id, f.e, f.s)) }
         g.step(1.0 / 60.0)
@@ -111,6 +112,42 @@ test "valves shut on time and hold blood and invaders up" {
         }
     }
     assert through > 500 && waited > 60
+}
+
+test "blood and invaders go between the flaps of a valve, and some swirls behind them" {
+    let g = Game.new(0, 5)
+    let _ = g.next_wave()
+    let between: u64 = 0
+    let swirls: u64 = 0
+    for i in 0..60 * 40u64 {
+        g.step(1.0 / 60.0)
+        g.pings.clear()
+        if i % 5 != 0 { continue }
+        for r in g.flow.reds {
+            let n = g.map.at(r.e, r.s)
+            let o = ((r.x - n.x) * n.nx + (r.y - n.y) * n.ny).abs()
+            if r.eddy > 0.0 { swirls += 1; assert r.e == g.map.valves[r.by].e && o < n.r + 1.0; continue }
+            // A push has carried it a little along the vein.
+            let s = (r.s + r.dx * n.ny - r.dy * n.nx).clamp(0.0, g.map.edges[r.e].len)
+            let n = g.map.at(r.e, s)
+            let o = ((r.x - n.x) * n.nx + (r.y - n.y) * n.ny).abs()
+            let (free, valve) = g.map.strait(g.gates, r.e, s)
+            // A flap that shuts may still brush what it pushes out.
+            if valve is .None || free * n.r < r.size + 3.0 { continue }
+            between += 1
+            assert o < free * n.r + 1.5
+        }
+        for f in g.foes {
+            if f.held { continue }
+            let n = g.map.at(f.e, f.s)
+            let (free, _) = g.map.strait(g.gates, f.e, f.s)
+            let o = ((f.x - n.x) * n.nx + (f.y - n.y) * n.ny).abs()
+            assert o <= (free * n.r - f.size * 0.9).max(0.0) + 0.6
+        }
+    }
+    assert between > 5000 && swirls > 500
+    // Open flaps leave about two thirds of the vein free, and shut ones nothing worth the name.
+    assert (bloodstream.map.rim(1.0) - 0.67).abs() < 0.01 && bloodstream.map.rim(0.0) < 0.04
 }
 
 test "the pulse pushes hard and rests but keeps its average" {

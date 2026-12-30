@@ -1,0 +1,114 @@
+/// The logo of Blood, the language this game is written in: https://blood-lang.org.
+///
+/// The makers' own shapes in the makers' own red, set out as on their site: the drop exactly as
+/// tall as the letters, a fifth of that between them. The letters are those of the Anton typeface
+/// (SIL Open Font License). No picture is loaded: these are the points of the outlines.
+namespace bloodstream.logo
+
+/// How wide the whole logo is for letters one unit high.
+pub const WIDE: f32 = 3.69515
+/// The width of the drop and where the word starts.
+pub const DROP: f32 = 0.70138
+const WORD: f32 = 0.90138
+/// From the units of the typeface to letters one unit high, across and down.
+const ACROSS: f32 = 0.000600666
+const DOWN: f32 = 0.000568182
+
+/// Points of an outline: x, y and whether the line passes through it (1), only bends towards it
+/// (0), or starts a new round there (2).
+const B: [f32; 108] = [78.0, 0.0, 2.0, 78.0, 1760.0, 1.0, 555.0, 1760.0, 1.0, 747.0, 1760.0, 0.0, 922.0, 1573.0, 0.0, 922.0, 1358.0, 1.0, 922.0, 1281.0, 1.0, 922.0, 1157.0, 0.0, 833.0, 1003.0, 0.0, 742.0, 979.0, 1.0, 861.0, 949.0, 0.0, 942.0, 728.0, 0.0, 942.0, 569.0, 1.0, 942.0, 398.0, 0.0, 878.0, 142.0, 0.0, 710.0, 0.0, 0.0, 555.0, 0.0, 1.0, 422.0, 1097.0, 2.0, 494.0, 1097.0, 1.0, 543.0, 1097.0, 0.0, 571.0, 1173.0, 0.0, 571.0, 1226.0, 1.0, 571.0, 1403.0, 1.0, 571.0, 1488.0, 0.0, 496.0, 1488.0, 1.0, 422.0, 1488.0, 1.0, 457.0, 310.0, 2.0, 594.0, 310.0, 0.0, 594.0, 440.0, 1.0, 594.0, 660.0, 1.0, 594.0, 735.0, 0.0, 549.0, 822.0, 0.0, 487.0, 822.0, 1.0, 422.0, 822.0, 1.0, 422.0, 312.0, 1.0, 444.0, 310.0, 0.0]
+const L: [f32; 18] = [78.0, 0.0, 2.0, 78.0, 1760.0, 1.0, 430.0, 1760.0, 1.0, 430.0, 300.0, 1.0, 792.0, 300.0, 1.0, 792.0, 0.0, 1.0]
+const O: [f32; 75] = [498.0, -16.0, 2.0, 287.0, -16.0, 0.0, 64.0, 239.0, 0.0, 64.0, 480.0, 1.0, 64.0, 1316.0, 1.0, 64.0, 1542.0, 0.0, 285.0, 1776.0, 0.0, 498.0, 1776.0, 1.0, 711.0, 1776.0, 0.0, 932.0, 1542.0, 0.0, 932.0, 1316.0, 1.0, 932.0, 480.0, 1.0, 932.0, 239.0, 0.0, 709.0, -16.0, 0.0, 501.0, 308.0, 2.0, 581.0, 308.0, 0.0, 581.0, 463.0, 1.0, 581.0, 1322.0, 1.0, 581.0, 1452.0, 0.0, 503.0, 1452.0, 1.0, 415.0, 1452.0, 0.0, 415.0, 1319.0, 1.0, 415.0, 461.0, 1.0, 415.0, 379.0, 0.0, 455.0, 308.0, 0.0]
+const D: [f32; 57] = [78.0, 0.0, 2.0, 78.0, 1760.0, 1.0, 562.0, 1760.0, 1.0, 752.0, 1760.0, 0.0, 944.0, 1549.0, 0.0, 944.0, 1346.0, 1.0, 944.0, 522.0, 1.0, 944.0, 272.0, 0.0, 769.0, 0.0, 0.0, 550.0, 0.0, 1.0, 432.0, 311.0, 2.0, 493.0, 311.0, 1.0, 590.0, 311.0, 0.0, 590.0, 405.0, 1.0, 590.0, 1313.0, 1.0, 590.0, 1401.0, 0.0, 543.0, 1452.0, 0.0, 471.0, 1452.0, 1.0, 432.0, 1452.0, 1.0]
+
+fn edge(mut out: Vec<bloodstream.ink.Part>, a: (f32, f32), b: (f32, f32)) {
+    out.push(bloodstream.ink.limb(a.0, a.1, 0.0, b.0, b.1, 0.0))
+}
+/// Where point `i` of one round lies.
+fn spot(round: [f32], i: u64, x: f32, y: f32, cap: f32) -> (f32, f32) {
+    let q = i % (round.len() / 3) * 3
+    (x + round[q] * ACROSS * cap, y - round[q + 1] * DOWN * cap)
+}
+/// A letter with its left bottom corner at (x, y), as short straight edges.
+fn letter(points: [f32], x: f32, y: f32, cap: f32, mut out: Vec<bloodstream.ink.Part>) {
+    let n = points.len() / 3
+    let first: u64 = 0
+    while first < n {
+        let end = first + 1
+        while end < n && points[end * 3 + 2] < 1.5 { end += 1 }
+        let count = end - first
+        let round = points[first * 3..end * 3]
+        let pen = spot(round, 0, x, y, cap)
+        let i: u64 = 1
+        while i <= count {
+            let q = spot(round, i, x, y, cap)
+            if round[i % count * 3 + 2] > 0.5 { edge(mut out, pen, q); pen = q; i += 1; continue }
+            // A bend: up to the next point, or halfway to the next bend.
+            let z = spot(round, i + 1, x, y, cap)
+            let through = round[(i + 1) % count * 3 + 2] > 0.5
+            let to = if through { z } else { ((q.0 + z.0) * 0.5, (q.1 + z.1) * 0.5) }
+            let last = pen
+            for s in 1..=10u64 {
+                let t = s.to_f32() * 0.1
+                let u = 1.0 - t
+                let p = (pen.0 * u * u + q.0 * 2.0 * u * t + to.0 * t * t, pen.1 * u * u + q.1 * 2.0 * u * t + to.1 * t * t)
+                edge(mut out, last, p)
+                last = p
+            }
+            pen = to
+            i += if through { 2u64 } else { 1u64 }
+        }
+        first = end
+    }
+}
+fn at(cx: f32, cy: f32, k: f32, x: f32, y: f32) -> (f32, f32) { (cx + (x - 512.0) * k, cy + (y - 612.858) * k) }
+/// The drop: a tip of radius 20 and a belly of radius 158 with two straight sides, 450.54 high.
+fn drop(x: f32, y: f32, cap: f32, size: f32, mut out: Vec<bloodstream.ink.Part>) {
+    let k = cap / 450.54 * size
+    // It grows and dips from its belly.
+    let cx = x + DROP * cap * 0.5
+    let cy = y + cap * 0.7
+    let lean: f32 = 0.53117
+    let last = at(cx, cy, k, 494.75, 307.36)
+    for i in 0..=12u64 {
+        let v = -3.14159265 + lean + (3.14159265 - lean * 2.0) * i.to_f32() / 12.0
+        let p = at(cx, cy, k, 512.0 + 20.0 * v.cos(), 317.48 + 20.0 * v.sin())
+        edge(mut out, last, p)
+        last = p
+    }
+    for i in 0..=72u64 {
+        let v = -lean + (3.14159265 + lean * 2.0) * i.to_f32() / 72.0
+        let p = at(cx, cy, k, 512.0 + 158.0 * v.cos(), 590.02 + 158.0 * v.sin())
+        edge(mut out, last, p)
+        last = p
+    }
+    edge(mut out, last, at(cx, cy, k, 494.75, 307.36))
+}
+
+/// The logo with its left top corner at (x, y). `size` is that of the drop, 1 when it is whole, and
+/// `poured` how much of the word is there, from left to right.
+pub fn draw(mut k: bloodstream.ink.Canvas, x: f32, y: f32, cap: f32, size: f32, poured: f32, time: f32, a: f32) {
+    if a <= 0.002 { return }
+    // Comes out as their #dc1f3a; a large logo lights itself up a little, which is taken off first.
+    let red = bloodstream.ink.rgb(if cap > 80.0 { 0.604 } else { 0.793 }, 0.026, 0.058)
+    if size > 0.01 {
+        let out: Vec<bloodstream.ink.Part> = []
+        drop(x, y, cap, size, mut out)
+        k.shape(out, red, a, 1.0e6, 1.0, 0.0)
+    }
+    if poured <= 0.0 { return }
+    let out: Vec<bloodstream.ink.Part> = []
+    let left = x + WORD * cap - 78.0 * ACROSS * cap
+    let far: f32 = 0.0
+    letter(B, left, y + cap, cap, mut out)
+    far += 980.0
+    letter(L, left + far * ACROSS * cap, y + cap, cap, mut out)
+    far += 814.0
+    letter(O, left + far * ACROSS * cap, y + cap, cap, mut out)
+    far += 996.0
+    letter(O, left + far * ACROSS * cap, y + cap, cap, mut out)
+    far += 996.0
+    letter(D, left + far * ACROSS * cap, y + cap, cap, mut out)
+    let front = if poured >= 1.0 { 1.0e6 } else { x + (WORD - 0.15 + (WIDE - WORD + 0.30) * poured) * cap }
+    k.shape(out, red, a, front, cap * 0.07, time)
+}

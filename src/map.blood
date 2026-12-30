@@ -224,6 +224,30 @@ pub fn Map.hold(m: Map, gates: [f32], e: u64, s: f32, burst: f32) -> f32 {
     k
 }
 
+/// How far from the middle of the vein the free edge of a flap is, as a share of its half width.
+/// Ultrasound of healthy people: open flaps do not reach the wall, they leave about two thirds of
+/// the vein's area free (Lurie et al., Phlebolymphology).
+pub fn rim(open: f32) -> f32 { 0.03 + 0.64 * open }
+/// The same for a spot `u` of the way along the flap: from the wall it bows into the stream, and
+/// over the last stretch the two flaps lie against each other.
+pub fn flap(u: f32, edge: f32) -> f32 {
+    let t = (u / 0.78).clamp(0.0, 1.0)
+    1.0 + (edge - 1.0) * t * t * (3.0 - 2.0 * t)
+}
+/// The share of the vein's half width that is free at `s`: all of it, but between the flaps of a
+/// valve, and just past them, where the jet widens again. Also which valve that is.
+pub fn Map.strait(m: Map, gates: [f32], e: u64, s: f32) -> (f32, Option<u64>) {
+    for i in 0..m.valves.len() {
+        let v = m.valves[i]
+        if v.e != e || s < v.s - FLAP || s > v.s + JET { continue }
+        let edge = rim(if gates.len() > i { gates[i] } else { 1.0 })
+        if s <= v.s { return (flap(1.0 - (v.s - s) / FLAP, edge), .Some(i)) }
+        return (edge + (1.0 - edge) * smooth(0.0, JET, s - v.s), .Some(i))
+    }
+    (1.0, .None)
+}
+pub const JET: f32 = 40.0
+
 /// Is the heart in the picture?
 pub fn Map.beats(m: Map) -> bool { m.size > 0.0 }
 
@@ -494,10 +518,11 @@ fn bake_rows(b: Body, w: u64, scale: f32, ix: u64, mut out: [f32]) {
             out[row + w * 4 + i] = q.arc
             let cover = smooth(6.0, -1.0, d)
             out[row + w * 5 + i] = 1.0 - cover * (1.0 - smooth(-1.0, -22.0, d) * 0.62 - 0.38) * 0.92
-            // Wet highlight along the lit shoulder of the tube.
-            let gleam = smooth(4.0, 9.0, -d) * smooth(17.0, 11.0, -d) * smooth(0.25, 0.95, -toward)
-            let broken = smooth(0.32, 0.62, noise(fx * 0.035, y * 0.035))
-            out[row + w * 6 + i] = gleam * (0.06 + 0.13 * broken) + smooth(8.0, 22.0, -d) * 0.004
+            // How far from the outline of the vein, to cut off what is in it at the edge of the wall.
+            out[row + w * 7 + i] = d.clamp(-40.0, 40.0)
+            // A faint shine on the open blood. None along the wall: that looked like a second edge with
+            // the blood lying on it.
+            out[row + w * 6 + i] = smooth(8.0, 22.0, -d) * 0.004
         }
     }
 }

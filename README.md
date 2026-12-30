@@ -54,7 +54,9 @@ measurements in healthy people where they exist, and the tests hold it to them:
   left lung from the side. In all of them blood runs towards the heart.
 - **The valves.** Arm veins have them: two flaps that let blood through to the heart and not back. They
   keep the rhythm [filmed in twenty people](https://pubmed.ncbi.nlm.nih.gov/14603200/): 0.27 s opening,
-  0.65 s open, 0.41 s closing, 0.45 s shut. A shut valve holds up blood and invaders alike.
+  0.65 s open, 0.41 s closing, 0.45 s shut. A shut valve holds up blood and invaders alike. Open flaps
+  do not touch the wall: they [leave about two thirds of the vein](https://phlebolymphology.org/?p=2111),
+  the blood shoots between them, and a smaller part of it swirls through the pocket behind each flap.
 
 And where the game wins: real veins bend far less, a pulse crosses the body far quicker than here,
 blood holds far more red cells, valves hold invaders up longer than they would, and nothing in you
@@ -123,3 +125,6 @@ What changed between versions is in [CHANGELOG.md](CHANGELOG.md); to report a se
 ## Licence
 
 [MIT](LICENSE)
+
+The logo of Blood in the trailer belongs to the makers of [Blood](https://blood-lang.org). Its letters
+are those of [Anton](https://github.com/googlefonts/AntonFont), under the SIL Open Font License.

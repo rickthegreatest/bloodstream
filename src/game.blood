@@ -475,7 +475,9 @@ fn Game.spawn(mut g: Game, kind: u64, e: u64, s: f32, o: f32, gen: u64, group: u
 
 fn Game.settle(g: Game, mut f: Foe, dt: f32) {
     let n = g.map.at(f.e, f.s)
-    let room = (n.r - f.size * 0.9).max(0.0)
+    // Invaders go between the flaps of a valve too, never through them.
+    let (free, _) = g.map.strait(g.gates, f.e, f.s)
+    let room = (n.r * free - f.size * 0.9).max(0.0)
     f.o = match f.kind {
         bloodstream.cast.ROD => (f.lean * 0.7 + (f.age * 7.0 + f.pick * 9.0).sin() * 0.25).clamp(-1.0, 1.0)
         bloodstream.cast.SPIRAL => (f.age * 4.4 + f.pick * 9.0).sin() * 0.72
