@@ -2,7 +2,7 @@
 
 **A bloody tower defense, written in Blood.**
 
-[![From the trailer: the fifteen fusions, the words "a bloody tower defense" in letters full of blood, and a fight in the veins](docs/trailer.webp)](https://github.com/rickthegreatest/bloodstream/releases/latest/download/bloodstream.mp4)
+[![From the trailer: immune cells swallow, snare and skewer the invaders in the veins of the lungs](docs/trailer.webp)](https://github.com/rickthegreatest/bloodstream/releases/latest/download/bloodstream.mp4)
 
 **[Watch the trailer](https://github.com/rickthegreatest/bloodstream/releases/latest/download/bloodstream.mp4)** (92 seconds, with sound) ·
 **[Download for Mac](https://github.com/rickthegreatest/bloodstream/releases/latest/download/Bloodstream.zip)**
