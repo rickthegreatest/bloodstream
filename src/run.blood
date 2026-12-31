@@ -1,0 +1,257 @@
+/// One infection. Every run draws its own: which invaders come in which wave, which boss waits
+/// halfway, which lymph nodes swell, and how far the strain has mutated.
+namespace bloodstream.run
+
+@derive(Copy) pub struct Lymph { x: f32, y: f32, gift: u64 }
+
+pub struct Plan {
+    map: u64, seed: u32, strain: u64,
+    /// The class most of this infection belongs to, and the boss of wave 10.
+    lean: u64, boss: u64,
+    waves: Vec<Vec<bloodstream.cast.Group>>, lymph: Vec<Lymph>,
+    /// How much tougher each wave is than the plan; the laboratory turns these knobs.
+    hard: Vec<f32>,
+}
+
+/// Dice for one question. Neighbouring seeds must not give alike answers, so they are stirred first.
+pub fn dice(seed: u32, salt: u64) -> bloodstream.flow.Dice {
+    let v = (seed.to_u64() * 2654435761 + salt * 1640531527 + 97) % 4294967296
+    let d = bloodstream.flow.Dice.new(v.to_u32())
+    for _ in 0..6u64 { let _ = d.roll() }
+    d
+}
+/// One of `n`, all as likely.
+pub fn pick(mut d: bloodstream.flow.Dice, n: u64) -> u64 { std.num.min((d.roll() * n.to_f32()).to_u64(), n - 1) }
+
+// ---- what a wave can look like -------------------------------------------------------------------
+
+/// Letter, count, gap in quarter beats; then `@` start beat, `/` entry, and traits:
+/// `+` slime coat, `*` heals others when it dies, `!` gets up again once.
+/// How many there really are follows from how heavy the wave may be.
+const SHAPES: [str; 64] = [
+    // Bacteria.
+    "C30:1", "R16:2", "S3:12 R10:2@4", "S6:6", "C16:2 R10:2@8", "C18:2+", "S5:4 C12:2@6", "R26:1 S5:6@6", "C36:1* S8:4@8", "S8:4 R14:2+@8",
+    "R36:1 S8:4@6", "S14:3! C30:1@8", "R40:1* C24:1+@6", "C44:1! S10:4@10", "S22:2+ C30:1@10", "R50:1 S14:3@8", "C50:1* R40:1@10", "S28:2! R30:1@8", "R60:1+ C40:1!@10", "S36:2 C50:1*@12",
+    // Viruses.
+    "V8:4 C12:2@6", "V12:3", "V14:2 S4:6@6", "V18:2", "V14:2 F3:8@6", "V22:2*", "V20:2+ C14:2@6", "V18:2 F4:8@6", "V28:1", "V24:2 R16:2@8",
+    "V34:1* R20:2@8", "V36:1* F6:6@10", "V30:2+ W12:2@8", "V40:1+ F8:6@10", "V34:1! S10:4@8", "V44:1* L4:8@8", "V50:1+ R30:1@10", "V56:1 S16:3!@10",
+    // Parasites.
+    "F3:10", "W10:2", "F4:8 C16:2@8", "W12:2/0 V10:2@8", "L2:12 C14:2@4", "F3:8 W8:2@8", "L3:12 R12:2@6", "W12:2/0 W12:2/1@8", "F7:5", "L4:8 C24:1@6",
+    "W16:2 R14:2@10", "L5:8 V20:2@6", "F8:4 V20:2+@6", "W24:2 F6:6@10", "L7:6 R20:2@8", "W18:2/0 W18:2/1@6 L5:8@14", "F10:4! S12:3@8", "L9:4* V24:2@8", "W18:2/0 W18:2/1@4 W18:2/2@8", "F12:3! R44:1@8 S12:3@16",
+    "L12:4 C50:1*@8", "L12:3+ R50:1@8", "F16:3* W20:2/0@8 W20:2/2@14", "L14:4 F10:4!@10", "W30:2+/0 W30:2/1@8 S16:3@16", "L16:3* V40:1@10",
+]
+/// The first three waves of each map, four ways to begin. The Cut always opens with an easy crowd.
+const OPENINGS: [[str; 4]; 9] = [
+    ["C8:4", "C8:4", "C8:4", "C8:4"], ["C14:2", "R8:3", "C9:3 R3:4@6", "C14:2"], ["R10:3", "V8:4", "C18:2", "R6:3 C9:2@6"],
+    ["C12:3", "V6:5", "R8:3", "C12:3"], ["V10:3", "R13:2", "C22:2", "V10:3"], ["R16:2", "V13:3", "W8:3", "S5:7"],
+    ["R14:3", "C24:2", "V11:3", "R14:3"], ["C28:1", "S5:8", "R16:2", "V13:2"], ["V18:2 S4:8@6", "W14:2", "R32:1", "C30:1 S5:6@6"],
+]
+/// Who comes along with the boss of wave 10, and with the tumour in the end.
+const ESCORTS: [str; 5] = ["C24:2@8", "R20:2@8", "S8:5@8", "W12:3@8", "V14:3@10"]
+const FINALES: [str; 4] = ["V30:2@8 L6:8@14 S14:4@22", "C40:1!@8 L8:6@14 V24:2@24", "R40:1+@8 F10:4@14 W20:2@24", "S20:3@8 V30:1*@16 L8:6@24"]
+
+/// Reads a wave written in the shorthand above.
+pub fn read(code: [u8]) -> Vec<bloodstream.cast.Group> {
+    let out: Vec<bloodstream.cast.Group> = []
+    let q = bloodstream.cast.Group {}
+    // Which number the digits belong to: 0 count, 1 gap, 2 start, 3 entry.
+    let slot: u64 = 0
+    let v: u64 = 0
+    for i in 0..=code.len() {
+        let b: u8 = if i < code.len() { code[i] } else { 32u8 }
+        if b >= 48u8 && b <= 57u8 { v = v * 10 + (b - 48u8).to_u64(); continue }
+        if slot == 0 { q.count = v } else if slot == 1 { q.gap = v.to_f32() * 0.25 } else if slot == 2 { q.at = v.to_f32() } else if slot == 3 { q.door = v }
+        slot = 9
+        v = 0
+        match b {
+            58u8 => { slot = 1 }
+            64u8 => { slot = 2 }
+            47u8 => { slot = 3 }
+            43u8 => { q.slime = true }
+            42u8 => { q.medic = true }
+            33u8 => { q.dormant = true }
+            32u8 => { if q.count > 0 { out.push(q) }; q = bloodstream.cast.Group {} }
+            _ => { slot = 0; q.kind = match b { 67u8 => bloodstream.cast.COCCUS, 82u8 => bloodstream.cast.ROD, 86u8 => bloodstream.cast.VIRUS, 83u8 => bloodstream.cast.SPIRAL, 70u8 => bloodstream.cast.TRYPAN, 87u8 => bloodstream.cast.FUNGUS, 76u8 => bloodstream.cast.MALARIA, 80u8 => bloodstream.cast.MEASLES, _ => bloodstream.cast.TUMOUR } }
+        }
+    }
+    out
+}
+
+/// How heavy one group is: health, and what makes it worse than its health.
+pub fn weight(q: bloodstream.cast.Group) -> f32 {
+    let one: f32 = match q.kind { bloodstream.cast.COCCUS => 26.0, bloodstream.cast.ROD => 46.0, bloodstream.cast.VIRUS => 60.0, bloodstream.cast.SPIRAL => 125.0, bloodstream.cast.TRYPAN => 170.0, bloodstream.cast.FUNGUS => 95.0, bloodstream.cast.MALARIA => 400.0, bloodstream.cast.THIEF => 0.0, _ => 2000.0 }
+    let swarm = q.kind == bloodstream.cast.COCCUS || q.kind == bloodstream.cast.ROD || q.kind == bloodstream.cast.VIRUS
+    one * q.count.to_f32() * (if q.slime { if swarm { 1.5f32 } else { 1.25f32 } } else { 1.0f32 }) * (if q.medic { 1.15f32 } else { 1.0f32 }) * (if q.dormant { 1.35f32 } else { 1.0f32 })
+}
+pub fn threat(groups: [bloodstream.cast.Group]) -> f32 { let sum: f32 = 0.0; for q in groups { sum += weight(q) }; sum }
+/// The class most of a wave belongs to.
+pub fn class_of(groups: [bloodstream.cast.Group]) -> u64 {
+    let sum = [0.0f32, 0.0, 0.0]
+    for q in groups { sum[bloodstream.cast.breed(q.kind).class] += weight(q) }
+    if sum[0] >= sum[1] && sum[0] >= sum[2] { 0 } else if sum[1] >= sum[2] { 1 } else { 2 }
+}
+
+/// Peaks, and room to breathe after them. Every fifth wave is a height, the boss waves most of all.
+const RHYTHM: [f32; 20] = [1.0, 1.0, 1.0, 1.0, 1.25, 0.8, 1.0, 1.2, 0.85, 1.0, 0.8, 1.0, 1.2, 0.9, 1.35, 0.8, 1.05, 1.25, 0.95, 1.0]
+/// How heavy wave `n` may be, before toughness.
+pub fn budget(map: u64, n: u64) -> f32 {
+    let u = std.num.min(n, bloodstream.cast.WAVES).to_f32()
+    let base = match map { 0 => 90.0 + u * 125.0 + u * u * 6.0, 1 => 150.0 + u * 205.0 + u * u * 7.0, _ => 330.0 + u * 290.0 + u * u * 9.0 }
+    if n > bloodstream.cast.WAVES { base * (1.0 + (n - bloodstream.cast.WAVES).to_f32() * 0.05) * (if n % 5 == 0 { 1.2f32 } else if n % 5 == 1 { 0.85f32 } else { 1.0f32 }) } else { base * RHYTHM[n - 1] }
+}
+
+/// Brings a wave to the weight it may have: more of them or fewer, and closer together or not.
+fn fit(mut groups: Vec<bloodstream.cast.Group>, goal: f32) {
+    let have = threat(groups)
+    if have <= 0.0 { return }
+    let many: u64 = 0
+    for q in groups { many += q.count }
+    // More than two hundred at once is a crowd nobody can read.
+    let k = (goal / have).min(200.0 / many.to_f32())
+    for q in mut groups {
+        if q.kind == bloodstream.cast.THIEF { continue }
+        q.count = std.num.max((q.count.to_f32() * k).round().to_u64(), 1)
+        if k > 1.0 && q.gap > 0.25 { q.gap = (q.gap / k.sqrt()).max(0.25) }
+    }
+}
+
+// ---- drawing a run ---------------------------------------------------------------------------------
+
+/// Six places on each map where lymph nodes lie; three of them swell.
+/// The arm: deep in the forearm, at the elbow, along the veins of the upper arm, and in the armpit.
+/// The lungs: at the root of the lung and between its lobes. The heart: around its great veins.
+const PLACES: [[(f32, f32); 6]; 3] = [
+    [(152.0, 338.0), (330.0, 350.0), (640.0, 388.0), (900.0, 252.0), (1140.0, 178.0), (1092.0, 446.0)],
+    [(860.0, 252.0), (660.0, 184.0), (440.0, 424.0), (1100.0, 250.0), (984.0, 542.0), (214.0, 302.0)],
+    [(236.0, 226.0), (424.0, 234.0), (424.0, 402.0), (1020.0, 456.0), (1060.0, 102.0), (832.0, 226.0)],
+]
+pub fn places(map: u64) -> Vec<(f32, f32)> { let out: Vec<(f32, f32)> = []; for p in PLACES[map] { out.push(p) }; out }
+
+pub fn Plan.new(map: u64, seed: u32, strain: u64) -> Plan {
+    let d = dice(seed, 1 + map)
+    let p = Plan { map, seed, strain: std.num.clamp(strain, 1, bloodstream.cast.STRAINS), lean: pick(mut d, 3), boss: bloodstream.cast.MEASLES, waves: [], lymph: [], hard: Vec.filled<f32>(bloodstream.cast.WAVES, 1.0) }
+    p.boss = match pick(mut d, 3) { 0 => bloodstream.cast.MEASLES, 1 => bloodstream.cast.FILM, _ => bloodstream.cast.PAIR }
+    let used: Vec<u64> = []
+    let met = [false, false, false]
+    for n in 1..=bloodstream.cast.WAVES {
+        let q: Vec<bloodstream.cast.Group> = []
+        if n <= 3 {
+            q = read(OPENINGS[map * 3 + n - 1][pick(mut d, 4)])
+        } else if n == 10 || n == bloodstream.cast.WAVES {
+            q = p.court(mut d, n)
+        } else {
+            // By wave 9 all three classes have shown themselves.
+            let want: u64 = 9
+            if n >= 7 && n <= 9 { let missing: u64 = 0; for c in 0..3u64 { if !met[c] { missing += 1; want = c } }; if missing + n <= 9 { want = 9 } }
+            let at = p.shape(mut d, n, budget(map, n), used, want)
+            used.push(at)
+            q = read(SHAPES[at])
+            fit(mut q, budget(map, n))
+        }
+        met[class_of(q)] = true
+        if p.strain >= 2 && n >= 3 && n < bloodstream.cast.WAVES { mutate(mut d, mut q) }
+        if p.strain >= 3 && n % 3 == 0 && n >= 6 && n < bloodstream.cast.WAVES { giant(mut q) }
+        // Now and then something swims along that has been stealing iron.
+        if n >= 3 && n != 10 && n < 19 && d.roll() < 0.32 { q.push(bloodstream.cast.Group { kind: bloodstream.cast.THIEF, count: 1, at: 5.0 + (d.roll() * 8.0).floor() }) }
+        p.waves.push(q)
+    }
+    // Three of the six nodes swell, each with another gift, and never two next to each other.
+    let spots = places(map)
+    let first = pick(mut d, 3)
+    while p.lymph.len() < 3 {
+        let (x, y) = spots[pick(mut d, 6)]
+        let near = false
+        for l in p.lymph { if std.f32.hypot(l.x - x, l.y - y) < 175.0 { near = true } }
+        if !near { p.lymph.push(Lymph { x, y, gift: (first + p.lymph.len()) % 3 }) }
+    }
+    p
+}
+
+/// Draws a shape that suits the weight of the wave, was not seen lately, and tends to the class
+/// this infection leans to.
+fn Plan.shape(p: Plan, mut d: bloodstream.flow.Dice, n: u64, goal: f32, used: [u64], want: u64) -> u64 {
+    let odds = Vec.filled<f32>(SHAPES.len(), 0.0)
+    let sum: f32 = 0.0
+    for pass in 0..2u64 {
+        for i in 0..SHAPES.len() {
+            let q = read(SHAPES[i])
+            let k = goal / threat(q)
+            let loose = pass == 1
+            if k < (if loose { 0.2f32 } else { 0.55f32 }) || k > (if loose { 1.0e9f32 } else { 1.7f32 }) { continue }
+            let early = false
+            for g in q { if (g.slime && n < 5) || (g.medic && n < 7) || (g.dormant && n < 11) || (g.kind == bloodstream.cast.FUNGUS && n < 5) || (g.kind == bloodstream.cast.MALARIA && n < 6) { early = true } }
+            if early && !loose { continue }
+            let c = class_of(q)
+            if want < 3 && c != want { continue }
+            let o: f32 = if c == p.lean { 2.4 } else { 1.0 }
+            let ago: u64 = 0
+            for u in used { ago += 1; if u == i { o *= if used.len() - ago < 6 { 0.0f32 } else { 0.25f32 } } }
+            odds[i] = o
+            sum += o
+        }
+        if sum > 0.0 { break }
+    }
+    let v = d.roll() * sum
+    for i in 0..odds.len() { v -= odds[i]; if v < 0.0 && odds[i] > 0.0 { return i } }
+    for i in 0..odds.len() { if odds[i] > 0.0 { return i } }
+    0
+}
+
+/// A boss with its following.
+fn Plan.court(p: Plan, mut d: bloodstream.flow.Dice, n: u64) -> Vec<bloodstream.cast.Group> {
+    let last = n >= bloodstream.cast.WAVES && n % 10 == 0
+    let boss = if n == 10 { p.boss } else if n == bloodstream.cast.WAVES || last { bloodstream.cast.TUMOUR } else { match pick(mut d, 3) { 0 => bloodstream.cast.MEASLES, 1 => bloodstream.cast.FILM, _ => bloodstream.cast.PAIR } }
+    // Its own kind comes out of the boss already; the escort is of another class.
+    let q: Vec<bloodstream.cast.Group> = []
+    if boss == bloodstream.cast.TUMOUR { q = read(FINALES[pick(mut d, 4)]); fit(mut q, budget(p.map, n) * 0.95) }
+    else {
+        let i = pick(mut d, 5)
+        while bloodstream.cast.breed(read(ESCORTS[i])[0].kind).class == bloodstream.cast.breed(boss).class { i = pick(mut d, 5) }
+        q = read(ESCORTS[i])
+        fit(mut q, budget(p.map, n) * 0.45)
+    }
+    q.push(bloodstream.cast.Group { kind: boss, count: 1, at: 1.0, door: 0 })
+    if p.strain >= 8 {
+        let other = if boss == bloodstream.cast.TUMOUR { p.boss } else if boss == bloodstream.cast.MEASLES { bloodstream.cast.PAIR } else { bloodstream.cast.MEASLES }
+        q.push(bloodstream.cast.Group { kind: other, count: 1, at: 13.0, door: 1 })
+    }
+    q
+}
+
+/// Gives one plain group of a wave a trait.
+fn mutate(mut d: bloodstream.flow.Dice, mut groups: Vec<bloodstream.cast.Group>) {
+    let at = pick(mut d, groups.len())
+    let what = pick(mut d, 3)
+    let q = groups[at]
+    if q.kind == bloodstream.cast.THIEF || bloodstream.cast.breed(q.kind).boss || q.slime || q.medic || q.dormant { return }
+    let class = class_of(groups)
+    match what { 0 => { q.slime = true }, 1 => { q.medic = true }, _ => { q.dormant = true } }
+    let plain = groups[at]
+    groups[at] = q
+    // The wave stays one of its own class, or by wave 9 one of the three might never have come.
+    if class_of(groups) != class { groups[at] = plain }
+}
+
+/// Sends one enormous specimen along, of whatever there is most of.
+fn giant(mut groups: Vec<bloodstream.cast.Group>) {
+    let kind = groups[0].kind
+    let most: f32 = 0.0
+    for q in groups { if weight(q) > most { most = weight(q); kind = q.kind } }
+    groups.push(bloodstream.cast.Group { kind, count: 1, at: 3.0, giant: true })
+}
+
+/// Wave `n`. After the last one the infection goes on without end, a little heavier every time.
+pub fn Plan.wave(p: Plan, n: u64) -> Vec<bloodstream.cast.Group> {
+    if n == 0 { return [] }
+    let out: Vec<bloodstream.cast.Group> = []
+    if n <= bloodstream.cast.WAVES { for q in p.waves[n - 1] { out.push(q) }; return out }
+    let d = dice(p.seed, 100 + n)
+    if n % 5 == 0 { return p.court(mut d, n) }
+    let at = p.shape(mut d, n, budget(p.map, n), [], 9)
+    out = read(SHAPES[at])
+    fit(mut out, budget(p.map, n))
+    for i in 0..out.len() { if n % 3 == 0 { out[i].slime = true }; if n % 4 == 1 { out[i].dormant = true }; if n % 5 == 2 { out[i].medic = true }; out[i].door = 9 }
+    if p.strain >= 3 && n % 3 == 0 { giant(mut out) }
+    if d.roll() < 0.4 { out.push(bloodstream.cast.Group { kind: bloodstream.cast.THIEF, count: 1, at: 6.0 }) }
+    out
+}

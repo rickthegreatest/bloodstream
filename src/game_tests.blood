@@ -5,7 +5,7 @@ pub fn run(which: u64, seed: u32, style: u64) -> Game {
     let g = Game.crowd(which, seed, 160)
     let b = bloodstream.bot.Bot.new(g, style)
     while g.state < WON && g.time < 1500.0 {
-        if style != 99 { b.play(mut g) } else if g.wave == 0 { let _ = g.next_wave() }
+        if style != 99 { b.play(mut g) } else if g.wave == 0 { let _ = g.next_wave() } else { g.offer.clear() }
         g.step(1.0 / 60.0)
         g.pings.clear()
     }
@@ -217,8 +217,8 @@ test "clots slow swimmers but not corkscrews" {
     thick.wave = 1
     thick.energy = 900.0
     assert thick.place(bloodstream.cast.PLATE, 240.0, 230.0)
-    clean.spawn(bloodstream.cast.FAT, 0, 200.0, 0.0, 0, 0u32, 0)
-    thick.spawn(bloodstream.cast.FAT, 0, 200.0, 0.0, 0, 0u32, 0)
+    clean.spawn(bloodstream.cast.MALARIA, 0, 200.0, 0.0, 0, 0u32, 0)
+    thick.spawn(bloodstream.cast.MALARIA, 0, 200.0, 0.0, 0, 0u32, 0)
     for _ in 0..240u64 { clean.step(1.0 / 60.0); thick.step(1.0 / 60.0) }
     assert thick.foes[0].s - 200.0 < (clean.foes[0].s - 200.0) * 0.8
 }
@@ -247,42 +247,52 @@ test "shocks stay finite and nothing leaves the stream" {
 }
 
 /// A game mid-wave with one grown cell of each given kind side by side, and no money worries.
-fn lab(kinds: [u64]) -> Game {
+fn lab(kinds: [u64]) -> Game { grown(kinds, []) }
+/// The same, each grown its own way.
+fn grown(kinds: [u64], ways: [u64]) -> Game {
     let g = Game.crowd(0, 4, 40)
     g.energy = 99999.0
     for i in 0..kinds.len() {
         assert g.place(kinds[i], 230.0 + i.to_f32() * 44.0, 230.0 + i.to_f32() * 3.0)
-        assert g.raise(i, 0) && g.raise(i, 1)
+        assert g.raise(i, 0) && g.raise(i, if i < ways.len() { ways[i] } else { 1 })
     }
     g.state = FIGHT
     g.wave = 1
-    g.due.push(Due { at: 9999.0, kind: 0, door: 0, group: 0u32, link: 0, slime: false, medic: false, dormant: false })
+    g.due.push(Due { at: 9999.0, kind: 0, door: 0, group: 0u32, link: 0, slime: false, medic: false, dormant: false, giant: false })
     g
 }
 fn tank(mut g: Game, kind: u64, s: f32, hp: f32) -> u64 { g.spawn(kind, 0, s, 0.0, 0, 0u32, 0); let i = g.foes.len() - 1; g.foes[i].hp = hp; g.foes[i].max = hp; i }
 fn wait(mut g: Game, secs: f32) { for _ in 0..(secs * 60.0).to_u64() { g.step(1.0 / 60.0); g.pings.clear() } }
 
-test "all fifteen pairs fuse into fifteen different cells that work" {
-    let seen = Vec.filled<bool>(bloodstream.cast.KINDS, false)
-    for a in 0..bloodstream.cast.FIGHTERS {
-        for b in a + 1..bloodstream.cast.FIGHTERS {
-            let g = lab([a, b])
-            let spent = g.guards[0].spent + g.guards[1].spent
-            assert g.mates(0) == [1u64]
-            assert g.fuse(0, 1)
-            assert g.guards.len() == 1
-            let t = g.guards[0]
-            assert t.kind == bloodstream.cast.fusion(b, a) && t.kind >= bloodstream.cast.FUSED && t.kind < bloodstream.cast.KINDS
-            assert !seen[t.kind]
-            seen[t.kind] = true
-            assert bloodstream.cast.parents(t.kind) == (a, b)
-            assert t.spent == spent + bloodstream.cast.FUSE_COST
-            assert !g.raise(0, 1) && g.mates(0).is_empty()
-            let _ = tank(mut g, bloodstream.cast.FAT, 235.0, 90000.0)
-            wait(mut g, 7.0)
-            assert g.guards[0].done > 100.0
+test "all fifteen pairs fuse into sixty different cells that work, whoever comes first" {
+    let seen = Vec.filled<bool>(bloodstream.cast.MAKES, false)
+    for a in 0..bloodstream.cast.FIGHTERS { for b in a + 1..bloodstream.cast.FIGHTERS { for p in 1..=2u64 { for q in 1..=2u64 {
+        let g = grown([a, b], [p, q])
+        let h = grown([b, a], [q, p])
+        let spent = g.guards[0].spent + g.guards[1].spent
+        assert g.mates(0) == [1u64]
+        assert g.fuse(0, 1) && h.fuse(0, 1)
+        assert g.guards.len() == 1
+        let t = g.guards[0]
+        let u = h.guards[0]
+        assert t.kind == bloodstream.cast.fusion(b, a) && t.kind >= bloodstream.cast.FUSED && t.kind < bloodstream.cast.KINDS
+        assert u.kind == t.kind && u.path == t.path && u.stat.hurt == t.stat.hurt && u.stat.range == t.stat.range
+        assert bloodstream.cast.parents(t.kind) == (a, b) && bloodstream.cast.roots(t.path) == (p, q)
+        let m = bloodstream.cast.make(t.kind, t.path)
+        assert !seen[m]
+        seen[m] = true
+        assert t.spent == spent + bloodstream.cast.FUSE_COST
+        assert g.mates(0).is_empty()
+        // There is no level left to grow, but it ripens, and hits a fifth harder every time.
+        for n in 1..=2u64 {
+            let hurt = g.guards[0].stat.hurt
+            assert g.raise(0, 0) && g.guards[0].level == 4 && g.guards[0].path == t.path && g.guards[0].ripe == n && (g.guards[0].stat.hurt / hurt - 1.2).abs() < 0.001
         }
-    }
+        let _ = tank(mut g, bloodstream.cast.MALARIA, 235.0, 90000.0)
+        wait(mut g, 7.0)
+        assert g.guards[0].done > 100.0
+    } } } }
+    for s in seen { assert s }
 }
 
 test "only grown neighbours of another kind fuse" {
@@ -348,8 +358,8 @@ test "helpers speed up neighbours, and two are no better than one" {
     let alone = lab([0])
     let helped = lab([0, 6])
     let double = lab([0, 6, 6])
-    let _ = tank(mut alone, bloodstream.cast.FAT, 235.0, 90000.0)
-    let _ = tank(mut helped, bloodstream.cast.FAT, 235.0, 90000.0)
+    let _ = tank(mut alone, bloodstream.cast.MALARIA, 235.0, 90000.0)
+    let _ = tank(mut helped, bloodstream.cast.MALARIA, 235.0, 90000.0)
     alone.foes[0].frozen = 999.0
     helped.foes[0].frozen = 999.0
     wait(mut alone, 12.0)
@@ -383,13 +393,21 @@ test "the next wave can be stacked on a wave that has fully arrived, for a bonus
     let had = g.energy
     let bonus = g.hurry()
     let interest = g.interest_now()
+    let heat = g.heat
     assert bonus > 0.0 && g.next_wave()
     assert g.wave == 2 && g.energy == had + bonus + interest + bloodstream.cast.reward(1)
+    // The price is a fever, a whole degree at once.
+    assert g.heat == heat + 1.0
 }
 
-test "every fourth wave offers three different memories, and time waits" {
+test "every second wave offers three different memories, and time waits" {
     let g = Game.crowd(0, 4, 40)
     g.wave = 3
+    g.state = FIGHT
+    g.unpaid = true
+    g.step(1.0 / 60.0)
+    assert g.state == REST && g.offer.is_empty() && g.can_call()
+    g.wave = 4
     g.state = FIGHT
     g.unpaid = true
     g.step(1.0 / 60.0)
@@ -406,22 +424,7 @@ test "every fourth wave offers three different memories, and time waits" {
     assert h.learn(0)
     h.offer = [6, 0, 1]
     assert h.learn(0)
-    assert h.guards[0].stat.range > before.range * 1.11 && h.guards[0].stat.hurt > before.hurt * 1.24
-}
-
-test "every wave of every map reads correctly, and endless waves never run dry" {
-    for m in 0..3u64 {
-        for n in 1..=60u64 {
-            let total: u64 = 0
-            for q in bloodstream.cast.wave(m, n) { assert q.count > 0 && q.gap > 0.0 && q.kind < bloodstream.cast.FOES; total += q.count }
-            assert total >= 1 && total < 260
-            if n > 1 { assert bloodstream.cast.toughness(m, n) > bloodstream.cast.toughness(m, n - 1) }
-        }
-        for q in bloodstream.cast.wave(m, 1) { assert q.count <= 14 }
-    }
-    let q = bloodstream.cast.wave(0, 16)
-    assert q[0].kind == bloodstream.cast.SPIRAL && q[0].count == 14 && q[0].gap == 0.75 && q[0].dormant
-    assert q[1].kind == bloodstream.cast.COCCUS && q[1].count == 30 && q[1].gap == 0.25 && q[1].at == 8.0
+    assert (h.guards[0].stat.range / before.range - 1.08).abs() < 0.001 && (h.guards[0].stat.hurt / before.hurt - 1.25).abs() < 0.001
 }
 
 test "endless goes on after the win" {
@@ -430,7 +433,10 @@ test "endless goes on after the win" {
     g.state = WON
     assert !g.can_call()
     g.go_endless()
-    assert g.state == REST && g.can_call() && g.next_wave()
+    // The tumour leaves its cards behind first, and only rare ones.
+    assert g.state == REST && g.offer.len() == 3 && !g.can_call() && !g.next_wave()
+    for c in g.offer { assert bloodstream.cast.rare(c) }
+    assert g.learn(0) && g.can_call() && g.next_wave()
     assert g.wave == bloodstream.cast.WAVES + 1 && !g.due.is_empty()
 }
 

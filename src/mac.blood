@@ -34,6 +34,9 @@ pub extern service Sys {
     @objc("setCollectionBehavior:") fn behavior(w: Obj, b: u64)
     @objc("toggleFullScreen:") fn full_screen(w: Obj, sender: Option<Obj>)
     @objc("isVisible") fn visible(w: Obj) -> bool
+    @objc("isMiniaturized") fn in_dock(w: Obj) -> bool
+    @objc("isHidden") fn hidden(a: Obj) -> bool
+    @objc("occlusionState") fn sight(w: Obj) -> u64
     @objc("isKeyWindow") fn front(w: Obj) -> bool
     @objc("contentView") fn view(w: Obj) -> Obj
     @objc("backingScaleFactor") fn backing_scale(w: Obj) -> f64
@@ -133,7 +136,10 @@ pub fn Screen.open(title: std.ffi.CStr, w: u64, h: u64) -> Screen needs { Sys } 
     Screen { app, win, view, layer, queue: Sys.new_queue(device), w, h, input: Input {} }
 }
 
-pub fn Screen.alive(s: Screen) -> bool needs { Sys } { Sys.visible(s.win) && !s.input.quit }
+/// Until the window is closed. One that is minimized or hidden is not visible either, but comes back.
+pub fn Screen.alive(s: Screen) -> bool needs { Sys } { !s.input.quit && (Sys.visible(s.win) || Sys.in_dock(s.win) || Sys.hidden(s.app)) }
+/// Whether anyone can see the window: not when it is covered, minimized, or the screen is asleep.
+pub fn Screen.in_sight(s: Screen) -> bool needs { Sys } { Sys.visible(s.win) && (Sys.sight(s.win) & 2) != 0 }
 pub fn Screen.in_front(s: Screen) -> bool needs { Sys } { Sys.front(s.win) }
 pub fn Screen.toggle_full(s: Screen) needs { Sys } { Sys.full_screen(s.win, .None) }
 

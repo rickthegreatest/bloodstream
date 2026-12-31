@@ -1,16 +1,72 @@
 namespace bloodstream.saves
 
-test "hearts survive closing the game, and a damaged file is harmless" {
-    provide { std.sys.SystemFs, std.sys.SystemEnv } {
-        let dir = "${std.sys.temp_dir()}/bloodstream-saves-test"
-        assert load_from("$dir/nowhere") == (Vec.filled<u64>(3, 0), Vec.filled<u64>(3, 0))
-        keep_in(dir, [3u64, 1u64, 2u64], [20u64, 134u64, 0u64])
-        let (best, far) = load_from(dir)
-        assert best == [3u64, 1u64, 2u64] && far == [20u64, 134u64, 0u64]
-        let junk: Vec<u8> = [255u8, 50u8, 7u8, 200u8, 32u8, 65u8, 57u8]
-        try { std.sys.Fs.write("$dir/hearts.txt", junk)? } catch { std.sys.IoError { .. } => {} }
-        let (worn, wide) = load_from(dir)
-        assert worn == [0u64, 2u64, 0u64] && wide == [9u64, 0u64, 0u64]
+fn same(a: Body, b: Body) -> bool { a.hearts == b.hearts && a.far == b.far && a.strain == b.strain && a.score == b.score && a.feats == b.feats && a.bosses == b.bosses && a.day == b.day && a.day_score == b.day_score && a.hint == b.hint && a.made == b.made }
+fn put(dir: str, name: str, s: [u8]) needs { std.sys.Fs } { let bytes: Vec<u8> = []; copy(mut bytes, s); try { std.sys.Fs.write("$dir/$name", bytes)? } catch { std.sys.IoError { .. } => {} } }
+
+test "what was won survives closing the game, and a damaged file is harmless" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live } {
+        // A folder of its own every time: two of these tests at once must not get in each other's way.
+        let dir = "${std.sys.temp_dir()}/bloodstream-saves-test-${std.sys.Clock.wall().ns}"
         try { std.sys.Fs.remove_tree(dir)? } catch { std.sys.IoError { .. } => {} }
+        assert same(load_from("$dir/nowhere"), Body.new())
+        let b = Body { hearts: [3, 1, 2, 0, 0, 0, 0, 1, 2, 2, 2, 2, 0, 0, 0, 0, 3, 3, 3, 3, 3, 3, 3, 3], far: [20, 134, 0], strain: [4, 1, 8], score: [123456, 0, 99], feats: 4095, bosses: 5, day: 20261230, day_score: 77, hint: 513 }
+        for made in [0u64, 1, 0x3FFF_FFFF, 0x4000_0000, 1 << 59, 0x0A5A_5A5A_5A5A_5A5A, 0x0FFF_FFFF_FFFF_FFFF] {
+            b.made = made
+            keep_in(dir, b)
+            assert same(load_from(dir), b)
+        }
+        // A body from before the sixty kept its count simply has made none yet.
+        let short = b.numbers()
+        short.truncate(39)
+        store(dir, "body.txt", short)
+        b.made = 0
+        assert same(load_from(dir), b)
+        // Numbers out of bounds are brought back within them; a file cut short is not believed at all.
+        put(dir, "body.txt", "1 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 9 99999 0 0 77 0 3 -5 1 2 999999 99 1 1 99999")
+        let worn = load_from(dir)
+        assert worn.hearts == Vec.filled<u64>(24, 3) && worn.far[0] == 9999 && worn.strain == [8u64, 1, 3] && worn.score == [0u64, 1, 2] && worn.feats == 4095 && worn.bosses == 7 && worn.hint == 1023
+        put(dir, "body.txt", "1 2 3")
+        assert same(load_from(dir), Body.new())
+        // Hearts from before version 1.1 still count, and open harder strains.
+        put(dir, "hearts.txt", "301 20 134 7")
+        let old = load_from(dir)
+        assert old.hearts[0] == 3 && old.hearts[8] == 0 && old.hearts[16] == 1 && old.far == [20u64, 134, 7] && old.strain == [3u64, 1, 2]
+        try { std.sys.Fs.remove_tree(dir)? } catch { std.sys.IoError { .. } => {} }
+    }
+}
+test "today is a date" {
+    provide { std.sys.Clock.Live } { let d = today(); assert d > 20260000 && d < 21000000 && d % 100 >= 1 && d % 100 <= 31 && d / 100 % 100 >= 1 && d / 100 % 100 <= 12 }
+}
+
+test "a run survives the trip through its file, and a file that is worn never brings one that cannot go on" {
+    // A disk in memory: nothing is left behind, and two of these tests never get in each other's way.
+    provide { std.sys.MemFs } {
+        let dir = "/bloodstream-run-test"
+        assert numbers("$dir/run.txt").is_empty()
+        let g = bloodstream.game.Game.begin(bloodstream.run.Plan.new(2, 4294967295u32, 8), 0)
+        g.energy = 9999.9
+        g.wave = 7
+        g.score = 1234567
+        let x: f32 = 24.0
+        while g.guards.len() < 25 && x < 1250.0 { let y: f32 = 64.0; while y < 610.0 { if g.guards.len() < 25 && g.refuse(x, y) is .None { g.energy = 9999.9; let _ = g.place(g.guards.len() % 8, x, y) }; y += 3.7 }; x += 3.3 }
+        let all = g.numbers()
+        // The day of the run goes in front.
+        let kept: Vec<i64> = [20261230]
+        for v in all { kept.push(v) }
+        store(dir, "run.txt", kept)
+        let back = numbers("$dir/run.txt")
+        assert back == kept && g.guards.len() == 25
+        let .Some(h) = bloodstream.game.Game.from_numbers(back[1..], 0) else { assert false; return }
+        assert h.guards.len() == 25 && h.guards[24].x == g.guards[24].x && h.guards[24].y == g.guards[24].y && h.plan.seed == 4294967295u32
+        // Cut off anywhere, also in the middle of a number, or with letters in it: no run, and no crash.
+        let bytes = text(kept)
+        for n in 0..60u64 {
+            let part: Vec<u8> = []
+            for i in 0..bytes.len() * n / 60 { part.push(bytes[i]) }
+            try { std.sys.Fs.write("$dir/run.txt", part)? } catch { std.sys.IoError { .. } => {} }
+            let worn = numbers("$dir/run.txt")
+            assert worn.len() < 2 || bloodstream.game.Game.from_numbers(worn[1..], 0) is .None
+        }
+        for s in ["", "-", "- - -", "1.5e9 nan 99999999999999999999999999999 -0", "run", "20261230 1", "\n\n\n"] { put(dir, "run.txt", s); let q = numbers("$dir/run.txt"); assert q.len() < 2 || bloodstream.game.Game.from_numbers(q[1..], 0) is .None }
     }
 }

@@ -1,0 +1,154 @@
+/// The part that a web page calls, used here the way docs/work.js uses it: one head and three hands.
+namespace bloodstream.web
+
+const W: u64 = 640
+const H: u64 = 360
+const CUTS: [u64; 4] = [0, 4, 9, 15]
+
+/// All hands paint their share of a level, and give it to the others.
+fn unveil(mut head: Head, mut hands: Vec<Hand>, map: u64) needs { std.tasks.Tasks } {
+    let room = Vec.filled<f32>(W * H * 9, 0.0)
+    for i in 0..3u64 { hands[i].open(map) }
+    for i in 0..3u64 {
+        hands[i].strips(CUTS[i], CUTS[i + 1])
+        let n = hands[i].k.ground(CUTS[i], CUTS[i + 1], mut room)
+        for j in 0..3u64 { if j != i { hands[j].k.ground_in(CUTS[i], CUTS[i + 1], room[0..n]) } }
+    }
+    let arts: u32 = 0
+    for i in 0..3u64 { arts = hands[i].settle() }
+    for n in 0..arts.to_u64() {
+        let size = hands[n % 3].forge(n).to_u64()
+        hands[n % 3].k.art_out(n, mut room)
+        for j in 0..3u64 { if j != n % 3 { hands[j].k.art_in(n, room[0..size]) } }
+    }
+    head.ready(1.0)
+}
+/// One picture, made by all of them.
+fn paint(mut head: Head, mut hands: Vec<Hand>, mut out: [u32]) needs { std.tasks.Tasks } {
+    let shapes = Vec.filled<bloodstream.ink.Cmd>(9000, bloodstream.ink.Cmd { kind: 0u32, c: bloodstream.ink.rgb(0.0, 0.0, 0.0) })
+    let parts = Vec.filled<bloodstream.ink.Part>(9000, bloodstream.ink.dot(0.0, 0.0, 0.0))
+    let light = Vec.filled<f32>(W * H, 0.0)
+    head.list()
+    for i in 0..3u64 {
+        let o = head.k.order(CUTS[i], CUTS[i + 1], mut shapes, mut parts)
+        hands[i].k.paint_order(o, shapes[0..o.shapes.to_u64()], parts[0..o.parts.to_u64()])
+        let n = hands[i].k.shine(CUTS[i], CUTS[i + 1], mut light)
+        head.k.gather(CUTS[i], CUTS[i + 1], light[0..n])
+    }
+    head.k.spread()
+    for i in 0..3u64 {
+        let n = head.k.light_for(CUTS[i], CUTS[i + 1], mut light)
+        hands[i].finish(CUTS[i], CUTS[i + 1], light[0..n], mut out[CUTS[i] * W * 24..CUTS[i + 1] * W * 24])
+    }
+}
+/// What the page sends for a frame: the pointer, a click, whether it is in front, and a key.
+fn told(x: f32, y: f32, click: bool, front: bool, key: u16) -> Vec<f32> {
+    let one: f32 = if click { 1.0 } else { 0.0 }
+    let all: Vec<f32> = [x, y, 1.0, one, one, 0.0, 0.0, 0.0, if front { 1.0 } else { 0.0 }, 0.0]
+    if key > 0 { all.push(key.to_f32()) }
+    all
+}
+fn begin() -> Head { let head = Head.new(W, H); head.wake([32], [32], 20261230, 9u32); head }
+
+test "a page shows the very same as the window" {
+    provide { std.tasks.PoolTasks } {
+        let head = begin()
+        let hands: Vec<Hand> = []
+        for _ in 0..3 { hands.push(Hand.new(W, H)) }
+        let out = Vec.filled<u32>(W * H, 0u32)
+        // The window: the same game, on a canvas of its own.
+        let a = bloodstream.app.App.new()
+        a.web = true
+        a.ready = 0.0
+        a.wake(bloodstream.saves.Body.new(), [], 20261230, 9u32)
+        let k = bloodstream.ink.Canvas.new(W, H)
+        let pace = bloodstream.pace.Pace {}
+        let seen: u64 = 0
+        for f in 0..420u64 {
+            // First the title with its heart, then a click on the second map, and a cell in the hand.
+            let click = f == 200
+            let key: u16 = if f == 330 { 19 } else { 0 }
+            let y: f32 = if f < 300 { 560.0 } else { 300.0 }
+            let asks = head.play(told(640.0, y, click, true, key), 0.016)
+            if asks & OPEN != 0u32 { unveil(mut head, mut hands, (asks >> 4u32 & 3u32).to_u64()) }
+            let i = bloodstream.mac.Input { x: 640.0, y, inside: true, down: click, pressed: click }
+            if key > 0 { i.keys.push(key) }
+            a.frame(i, pace.step(0.016))
+            a.clicks.clear()
+            if a.swap() { a.g.map.bake(mut k); while k.forge_next() {}; a.ready = 1.0; a.baked = a.g.which; a.settle = 3 }
+            if f != 60 && f != 150 && f != 300 && f != 419 { head.list(); a.draw(mut k); continue }
+            paint(mut head, mut hands, mut out)
+            a.draw(mut k)
+            k.render()
+            let wrong: u64 = 0
+            let bright: u64 = 0
+            for j in 0..out.len() {
+                let v = k.out[j]
+                if out[j] != (v & 0xFF00_FF00u32) | (v >> 16u32 & 0xFFu32) | ((v & 0xFFu32) << 16u32) { wrong += 1 }
+                if v >> 16u32 & 0xFFu32 > 60u32 { bright += 1 }
+            }
+            assert wrong == 0
+            if bright > 20000 { seen += 1 }
+        }
+        assert seen == 4
+        assert a.mode == bloodstream.app.PLAY && a.g.which == 1 && head.a.g.which == 1
+    }
+}
+
+test "a page keeps what was played as text, and gets it back" {
+    let head = begin()
+    let kept = Vec.filled<u8>(80000, 0u8)
+    let runs: u64 = 0
+    let length: u64 = 0
+    // Start the first map, and let the first wave come and go without a single cell.
+    for f in 0..60 * 90u64 {
+        let key: u16 = if f == 200 { 36 } else if f > 330 && f < 333 { 48 } else { 0 }
+        let asks = head.play(told(350.0, if f < 150 { 560.0 } else { 100.0 }, f == 100, true, key), 0.016)
+        if asks & OPEN != 0u32 { head.ready(1.0) }
+        if asks & RUN != 0u32 { runs += 1; length = head.text(1u32, mut kept).to_u64(); break }
+    }
+    assert runs == 1 && length > 100
+    // It starts with the day, 0 for a run of your own; the rest is the game.
+    let q = bloodstream.saves.parse(kept[0..length])
+    assert q[0] == 0 && bloodstream.game.Game.from_numbers(q[1..], 10) is .Some(_)
+    let other = Head.new(W, H)
+    other.wake([32], kept[0..length], 20261230, 5u32)
+    let again = Vec.filled<u8>(80000, 0u8)
+    assert other.text(1u32, mut again).to_u64() == length
+    for i in 0..length { assert again[i] == kept[i] }
+    // The body too, with what was learned and won.
+    other.a.body.hearts[3] = 2
+    other.a.body.far[1] = 17
+    let n = other.text(0u32, mut kept).to_u64()
+    let third = Head.new(W, H)
+    third.wake(kept[0..n], [32], 20261230, 5u32)
+    assert third.a.body.hearts[3] == 2 && third.a.body.far[1] == 17 && third.a.kept.is_empty()
+    // Nonsense is no run and no body.
+    third.wake([57, 32, 57], [120, 45, 55], 20261230, 5u32)
+    assert third.text(1u32, mut again) == 0u32 && third.a.body.far[1] == 0
+}
+
+test "a page out of sight waits, and another size of picture disturbs nothing" {
+    let head = begin()
+    let calm = false
+    let opened: u64 = 0
+    // The title stays dark for as long as the hands need.
+    for _ in 0..90 { let asks = head.play(told(5.0, 100.0, false, true, 0), 0.016); if asks & OPEN != 0u32 { opened += 1 }; assert head.a.dark() }
+    assert opened == 1
+    head.ready(1.0)
+    for f in 0..400u64 {
+        let asks = head.play(told(350.0, if f < 150 { 560.0 } else { 100.0 }, f == 100, true, 0), 0.016)
+        if asks & OPEN != 0u32 { head.ready(1.0); opened += 1 }
+        calm = asks & CALM != 0u32
+    }
+    assert opened == 2 && calm && head.a.mode == bloodstream.app.PLAY
+    head.resize(1024, 576)
+    for _ in 0..60 { assert head.play(told(5.0, 100.0, false, true, 0), 0.016) & OPEN == 0u32 }
+    // It stays black until the hands are done.
+    assert head.a.dark()
+    head.ready(1.0)
+    for _ in 0..60 { head.play(told(5.0, 100.0, false, true, 0), 0.016) }
+    assert head.a.mode == bloodstream.app.PLAY && head.a.veil == 0.0 && head.k.w == 1024
+    head.play(told(5.0, 100.0, false, false, 0), 0.016)
+    assert head.a.mode == bloodstream.app.PAUSE
+}

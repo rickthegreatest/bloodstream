@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bloodstream</title>
+<meta name="description" content="A bloody tower defense inside a human body, written in Blood. Play it in your browser.">
+<meta property="og:title" content="Bloodstream">
+<meta property="og:description" content="A bloody tower defense inside a human body, written in Blood. Play it in your browser.">
+<meta property="og:image" content="https://rickthegreatest.github.io/bloodstream/cut.jpg">
+<meta property="og:url" content="https://rickthegreatest.github.io/bloodstream/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23160406'/%3E%3Cpath d='M16 26 6 15a6 6 0 0 1 10-6 6 6 0 0 1 10 6Z' fill='%23ff3b30'/%3E%3C/svg%3E">
+<style>
+  html, body { margin: 0; height: 100%; background: #060102; overflow: hidden; }
+  body { display: grid; place-items: center; font: 15px/1.5 ui-monospace, Menlo, Consolas, monospace; color: #e8cfc9; }
+  canvas { grid-area: 1 / 1; display: block; width: min(100vw, 177.7778vh); aspect-ratio: 16 / 9; opacity: 0; transition: opacity .5s; touch-action: none; user-select: none; -webkit-user-select: none; outline: none; }
+  canvas.on { opacity: 1; }
+  #wait { grid-area: 1 / 1; width: 72px; height: 72px; fill: #ff3b30; animation: beat 0.8s ease-out infinite; }
+  .note { grid-area: 1 / 1; max-width: 36em; padding: 2em; text-align: center; z-index: 1; }
+  .note a, .note button { color: #ffb84d; font: inherit; background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
+  .note img { display: block; width: 100%; border-radius: 10px; margin-bottom: 1.5em; }
+  [hidden] { display: none !important; }
+  @keyframes beat { 0% { transform: scale(1.18); } 35% { transform: scale(1); } 100% { transform: scale(1); } }
+</style>
+</head>
+<body>
+<svg id="wait" viewBox="0 0 32 32" aria-label="Loading"><path d="M16 28 4 15a7 7 0 0 1 12-7 7 7 0 0 1 12 7Z"/></svg>
+<canvas id="screen" width="1280" height="720" tabindex="0" aria-label="Bloodstream, a tower defense game"></canvas>
+<p id="note" class="note" hidden></p>
+<div id="phone" class="note" hidden>
+  <img src="cut.jpg" alt="Immune cells beside a vein, with invaders between the red blood cells">
+  Bloodstream is played with a mouse, on a computer.<br>
+  <a href="https://github.com/rickthegreatest/bloodstream/releases/latest/download/bloodstream.mp4">Watch the trailer</a> or <button id="anyway">try it anyway</button>
+</div>
+<noscript><p class="note">This page needs JavaScript to pass your mouse and keys to the game.</p></noscript>
+<script src="play.js?v=1.1.0"></script>
+</body>
+</html>

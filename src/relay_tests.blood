@@ -1,0 +1,81 @@
+/// The picture of several hands together is the very same as that of one.
+namespace bloodstream.ink
+
+fn hands(mut k: Canvas, cuts: [u64], which: u64) -> u64 needs { std.tasks.Tasks } {
+    // Each hand has painted only its own share of the strips of the map, and got the rest.
+    let head = Canvas.head(k.w, k.h)
+    head.cmds = k.cmds.clone()
+    head.parts = k.parts.clone()
+    head.ripples = k.ripples.clone()
+    head.calm = k.calm.clone()
+    head.mood = k.mood
+    head.ox = k.ox
+    head.oy = k.oy
+    let wrong: u64 = 0
+    let none = Cmd { kind: 0u32, c: rgb(0.0, 0.0, 0.0) }
+    let shapes = Vec.filled<Cmd>(9000, none)
+    let parts = Vec.filled<Part>(9000, dot(0.0, 0.0, 0.0))
+    let send = Vec.filled<f32>(k.w * k.h, 0.0)
+    let whole = k.out.clone()
+    let m = bloodstream.map.Map.new(which)
+    let one = Canvas.new(k.w, k.h)
+    let site = m.site()
+    for s in 0..k.h / k.strip { site.strip(mut one, s) }
+    assert one.base == k.base
+    assert one.lean == k.lean
+    m.ready(site, mut one)
+    for i in 0..one.arts.len() { one.arts[i] = k.arts[i].clone() }
+    let painted: Vec<Vec<f32>> = []
+    let orders: Vec<Order> = []
+    for i in 0..cuts.len() - 1 {
+        let o = head.order(cuts[i], cuts[i + 1], mut shapes, mut parts)
+        orders.push(o)
+        // What another hand left behind must not matter.
+        for j in 0..one.px.len() { one.px[j] = 99.0 }
+        for j in 0..one.quarter.len() { one.quarter[j] = 99.0 }
+        one.paint_order(o, shapes[0..o.shapes.to_u64()], parts[0..o.parts.to_u64()])
+        let n = one.shine(cuts[i], cuts[i + 1], mut send)
+        head.gather(cuts[i], cuts[i + 1], send[0..n])
+        painted.push(one.px.clone())
+    }
+    head.spread()
+    for i in 0..cuts.len() - 1 {
+        let o = orders[i]
+        for j in 0..one.haze.len() { one.haze[j] = 99.0; one.tall[j] = 99.0; one.quarter[j] = 99.0 }
+        for j in 0..one.far.len() { one.far[j] = 99.0 }
+        one.px = painted[i].clone()
+        // The hand still knows its own part of the glow.
+        one.ripples = head.ripples.clone()
+        one.calm = head.calm.clone()
+        for s in cuts[i]..cuts[i + 1] { shrink(one.px, one.w, 4, 0.42, s, one.qw, mut one.quarter[s * one.qw * 18..(s + 1) * one.qw * 18]) }
+        let n = head.light_for(cuts[i], cuts[i + 1], mut send)
+        one.finish_order(cuts[i], cuts[i + 1], send[0..n])
+        for j in cuts[i] * k.strip * k.w..cuts[i + 1] * k.strip * k.w { if one.out[j] != whole[j] { wrong += 1 } }
+    }
+    wrong
+}
+
+test "several hands paint the same picture as one" {
+    provide { std.tasks.PoolTasks } {
+        for which in 0..3u64 {
+            let k = Canvas.new(1280, 720)
+            let g = bloodstream.game.Game.new(which, 11u32)
+            let bot = bloodstream.bot.Bot.new(g, bloodstream.bot.CLEVER)
+            for _ in 0..60 * 60 { bot.play(mut g); g.pings.clear(); g.step(1.0 / 60.0) }
+            g.map.bake(mut k)
+            for shake in [0.0f32, 11.0] {
+                k.begin(bloodstream.stage.mood(g, 7u32), shake, -shake)
+                bloodstream.stage.world(mut k, g)
+                // Shock waves across the borders between hands, at the edges too.
+                if shake > 0.0 { k.ripple(300.0, 190.0, 60.0, 26.0, 14.0); k.ripple(900.0, 700.0, 90.0, 26.0, 40.0); k.ripple(640.0, 5.0, 40.0, 26.0, 20.0) }
+                // And panels that such a wave rolls under.
+                k.steady()
+                k.panel(270.0, 160.0, 190.0, 70.0, 10.0, rgb(0.1, 0.02, 0.02), rgb(0.02, 0.0, 0.0), 0.9, 0.2)
+                k.panel(900.0, 650.0, 300.0, 60.0, 10.0, rgb(0.1, 0.02, 0.02), rgb(0.02, 0.0, 0.0), 0.9, 0.2)
+                k.render()
+                assert hands(mut k, [0, 30], which) == 0
+                assert hands(mut k, [0, 7, 8, 19, 30], which) == 0
+            }
+        }
+    }
+}

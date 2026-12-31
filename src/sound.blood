@@ -78,6 +78,7 @@ pub fn Sound.hear(mut s: Sound, g: bloodstream.game.Game, pings: [bloodstream.ga
     let base = (s.mark - edge).to_i64()
     let busy: f32 = if g.state == bloodstream.game.FIGHT { 1.0 } else { 0.0 }
     s.fight += (busy - s.fight) * (dt * 1.5).min(1.0)
+    let hot = (g.warm / bloodstream.game.HOTTEST).clamp(0.0, 1.0)
     // A boss in the blood doubles the drums.
     let rush = false
     for f in g.foes { if bloodstream.cast.breed(f.kind).boss { rush = true } }
@@ -99,6 +100,10 @@ pub fn Sound.hear(mut s: Sound, g: bloodstream.game.Game, pings: [bloodstream.ga
                 if s.fight > 0.3 {
                     let hard: f32 = if k % 4 == 2 { 0.13 } else if k % 2 == 0 { 0.075 } else { 0.045 }
                     s.add(HAT, w, if k % 4 == 2 { 0.09 } else { 0.035 }, 8000.0, hard * s.fight * (if rush { 1.6f32 } else { 1.0f32 }), 780.0, 0.05)
+                    // A fever fills the gaps: first a shaker, then a run of higher notes, then a second bass.
+                    if hot > 0.12 && k % 2 == 1 { s.add(HAT, w, 0.05, 8000.0, 0.10 * hot.min(0.6) * s.fight, 420.0, 0.10) }
+                    if hot > 0.40 && k % 4 != 0 { s.add(PLUCK, w, 0.13, s.climb(p.tone * 3 + p.tone / 16, 2.0), 0.075 * hot * s.fight, 360.0 + (k % 5).to_f32() * 140.0, 0.45) }
+                    if hot > 0.66 && (k == 2 || k == 5 || k == 10 || k == 13) { s.add(BASS, w, 0.14, hz(s.tone(0)), 0.20 * s.fight, 640.0, 0.03) }
                     if k == 0 || k == 3 || k == 6 || k == 8 || k == 11 || k == 14 { s.add(BASS, w, 0.20, hz(s.tone(0) - 12.0), 0.30 * s.fight, 640.0, 0.03) }
                 }
                 if s.fight < 0.7 && (k == 0 || k == 6 || k == 10) { s.add(BELL, w, 1.6, s.climb(p.tone / 3 + k, 1.0), 0.055 * (1.0 - s.fight), 300.0 + k.to_f32() * 60.0, 0.8) }
@@ -126,6 +131,10 @@ pub fn Sound.hear(mut s: Sound, g: bloodstream.game.Game, pings: [bloodstream.ga
             bloodstream.game.P_FUSE => { s.add(RISE, w, 0.9, hz(s.tone(0)), 0.42, 640.0, 0.4); s.add(BOOM, w, 1.0, 80.0, 0.9, 640.0, 0.4) }
             bloodstream.game.P_WIN => { for i in 0..16u64 { s.add(BELL, w + i.to_i64() * 4200, 2.2, hz(KEYS[s.which] + 12.0 + [0.0f32, 4.0, 7.0, 11.0][i % 4] + 12.0 * (i / 4 % 3).to_f32()), 0.14, 200.0 + i.to_f32() * 55.0, 0.7) } }
             bloodstream.game.P_LOSE => { s.add(GROWL, w, 2.4, hz(KEYS[s.which] - 12.0), 0.5, 640.0, 0.5); s.add(BOOM, w, 2.4, 48.0, 0.9, 640.0, 0.5) }
+            bloodstream.game.P_THIEF => { for i in 0..7u64 { s.add(BELL, w + i.to_i64() * 1500, 1.2, s.climb(i, 2.0), 0.13, p.x, 0.6) }; s.add(SPARK, w, 0.16, 2400.0, 0.10, p.x, 0.4) }
+            bloodstream.game.P_ALARM => { s.add(THREAD, w, 0.16, hz(KEYS[s.which] + 19.0), 0.17, p.x, 0.35); s.add(THREAD, w + (beat_s * 0.25 * RATE).to_i64(), 0.22, hz(KEYS[s.which] + 18.0), 0.17, p.x, 0.35) }
+            bloodstream.game.P_SPLIT => { s.add(GROWL, w, 0.6, hz(KEYS[s.which] - 5.0), 0.45, p.x, 0.3); s.add(GULP, w, 0.4, 130.0, 0.5, p.x, 0.3) }
+            bloodstream.game.P_REVIVE => { s.add(BLAST, w, 0.5, 700.0, 0.6, 640.0, 0.4); s.add(BOOM, w, 1.6, 60.0, 0.9, 640.0, 0.4); for i in 0..8u64 { s.add(BELL, w + 9000 + i.to_i64() * 2400, 1.6, s.climb(i, 1.0), 0.13, 640.0, 0.6) } }
             bloodstream.game.P_POP => s.add(GULP, w, 0.30, 170.0, 0.34, p.x, 0.35)
             _ => s.add(BELL, w, 0.9, hz(KEYS[s.which] + 13.0), 0.12, p.x, 0.6)
         }

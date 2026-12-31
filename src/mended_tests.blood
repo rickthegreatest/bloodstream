@@ -1,0 +1,173 @@
+/// Things that once went wrong around the fight, each played the way it was found.
+namespace bloodstream.app
+
+/// Map `map` at rest, one wave before the last.
+fn nearly(map: u64) -> App {
+    let a = begin(map)
+    a.g.wave = 19
+    a.g.state = bloodstream.game.REST
+    a.g.rest = 16.0
+    a.g.lives = 20
+    a.g.score = 5000
+    a
+}
+/// Calls the wave and beats it at once.
+fn beat(mut a: App) {
+    press(mut a, 36u16)
+    settle(mut a, 5.0, 300.0, 2)
+    a.g.due.clear()
+    a.g.foes.clear()
+}
+/// Points somewhere for a while, with every frame drawn.
+fn look(mut a: App, mut k: bloodstream.ink.Canvas, x: f32, y: f32) { for _ in 0..40u64 { settle(mut a, x, y, 1); a.draw(mut k) } }
+/// Presses the button of the menu that does `what`.
+fn choose(mut a: App, what: u32) {
+    let menu = a.menu()
+    for i in 0..menu.len() { if menu[i] == what { let b = a.choice(i); click(mut a, b.x + 9.0, b.y + 9.0); settle(mut a, 5.0, 300.0, 120); return } }
+    assert false
+}
+
+test "a win counts at once, whatever is pressed while the last blow is shown" {
+    for what in [LEAVE, REPLAY] {
+        let a = nearly(0)
+        beat(mut a)
+        settle(mut a, 5.0, 300.0, 30)
+        assert a.g.state == bloodstream.game.WON && a.mode == PLAY && a.hearts(0, 1) == 3
+        press(mut a, 53u16)
+        assert a.mode == PAUSE
+        choose(mut a, what)
+        assert a.hearts(0, 1) == 3 && a.body.strain[0] == 3 && a.body.score[0] > 5000 && a.kept.is_empty()
+    }
+}
+
+test "a lost run is over, also for whoever leaves it at the last moment" {
+    let a = begin(0)
+    a.g.wave = 8
+    a.g.state = bloodstream.game.REST
+    a.g.rest = 16.0
+    press(mut a, 36u16)
+    settle(mut a, 5.0, 300.0, 5)
+    assert !a.kept.is_empty()
+    a.g.lives = 0
+    a.g.state = bloodstream.game.LOST
+    settle(mut a, 5.0, 300.0, 20)
+    press(mut a, 53u16)
+    choose(mut a, LEAVE)
+    assert a.mode == TITLE && a.kept.is_empty() && a.body.far[0] == 9
+}
+
+test "the end takes its time, also after a pause" {
+    for paused in [false, true] {
+        let a = nearly(0)
+        if paused { press(mut a, 53u16); settle(mut a, 5.0, 300.0, 120); press(mut a, 53u16); assert a.mode == PLAY }
+        beat(mut a)
+        let n: u64 = 0
+        while a.mode == PLAY && n < 1000 { settle(mut a, 5.0, 300.0, 1); if a.g.state == bloodstream.game.WON { n += 1 } }
+        assert n > 60 && n < 110
+    }
+}
+
+test "a run that waits outlives another one that is lost early, and makes way for one that gets going" {
+    let a = begin(1)
+    a.g.wave = 12
+    a.g.state = bloodstream.game.REST
+    press(mut a, 53u16)
+    choose(mut a, LEAVE)
+    assert a.mode == TITLE && a.kept[2] == 1 && a.kept[5] == 12
+    a.go(PLAY, 2, 1, FRESH)
+    settle(mut a, 5.0, 300.0, 120)
+    press(mut a, 36u16)
+    settle(mut a, 5.0, 300.0, 5)
+    // Before it has got anywhere there is nothing to leave for later, and the menu does not say so.
+    press(mut a, 53u16)
+    assert a.mode == PAUSE && !a.mine()
+    press(mut a, 53u16)
+    a.g.lives = 0
+    a.g.state = bloodstream.game.LOST
+    settle(mut a, 5.0, 300.0, 200)
+    assert a.mode == END && a.kept[2] == 1 && a.kept[5] == 12
+    a.go(PLAY, 0, 1, FRESH)
+    settle(mut a, 5.0, 300.0, 120)
+    a.g.wave = 1
+    a.g.state = bloodstream.game.REST
+    a.g.rest = 16.0
+    press(mut a, 36u16)
+    settle(mut a, 5.0, 300.0, 2)
+    assert a.mine() && a.kept[2] == 0
+}
+
+test "the hand that shows what to do leaves the busy alone, and stays until it is done" {
+    let a = App.new()
+    a.told = 0
+    a.body.hint = 0
+    a.g = bloodstream.game.Game.begin(bloodstream.run.Plan.new(0, 3u32, 1), 20)
+    a.mode = PLAY
+    a.home = PLAY
+    settle(mut a, 640.0, 300.0, 60 * 20)
+    // Nobody did anything: it is still at it.
+    assert a.hinting == H_BUILD && a.hint_age > 15.0 && a.told == 0
+    // A click sends it away for a while, wherever that was.
+    a.frame(bloodstream.mac.Input { x: 640.0, y: 20.0, inside: true, down: true, pressed: true }, 1.0 / 60.0)
+    assert a.hint_age < 0.1 && a.told == 0
+    // It only ever points at places where a cell can live.
+    for n in 0..3u64 {
+        let (x, y) = a.spot
+        assert a.g.refuse(x, y) is .None
+        a.g.energy = 500.0
+        assert a.g.place(0, x, y)
+        assert (a.told % 2 == 1) == false || n >= 3
+        a.frame(bloodstream.mac.Input { x: 640.0, y: 20.0, inside: true, down: true, pressed: true }, 1.0 / 60.0)
+    }
+    settle(mut a, 640.0, 300.0, 2)
+    assert a.told == 1 && a.hinting == H_START
+    // Hints of version 1.0 that are gone do not come back.
+    a.told = 0b0100001111
+    settle(mut a, 640.0, 300.0, 30)
+    assert a.hinting == H_FUSE || a.hinting == H_RIPE || a.hinting == HINTS
+}
+
+test "the robot behind the title starts over when its run is done, and its deeds are not yours" {
+    let a = App.new()
+    settle(mut a, 5.0, 400.0, 60)
+    a.g.state = bloodstream.game.LOST
+    a.g.marks.fused = 5
+    a.g.marks.kills = 217
+    a.g.lost = 20
+    a.enter(SAME)
+    assert a.mode == BOOK && a.home == TITLE
+    for f in 0..bloodstream.cast.FEATS { assert a.progress(f).0 == 0 }
+    press(mut a, 53u16)
+    settle(mut a, 5.0, 400.0, 180)
+    assert a.mode == TITLE && a.g.state < bloodstream.game.WON
+}
+
+test "the pointer is a hand only over something to press" {
+    let k = bloodstream.ink.Canvas.new(1280, 720)
+    let a = App.new()
+    look(mut a, mut k, 5.0, 400.0)
+    assert a.pointer() == 0u32
+    look(mut a, mut k, part(0).x + 60.0, part(0).y + 60.0)
+    assert a.pointer() == 2u32
+    click(mut a, part(0).x + 60.0, part(0).y + 60.0)
+    for _ in 0..4u64 { look(mut a, mut k, 640.0, 300.0) }
+    assert a.mode == PLAY && a.pointer() == 0u32
+}
+
+test "the infection of a day that is over goes by its date, and has no best to beat" {
+    let a = App.new()
+    a.today = 20261230
+    settle(mut a, 5.0, 400.0, 60)
+    a.enter(DAILY)
+    settle(mut a, 5.0, 400.0, 120)
+    assert a.mode == PLAY && a.day == 20261230 && a.day_name() == "TODAY'S INFECTION"
+    a.today = 20261231
+    assert a.day_name() == "INFECTION OF 30 DECEMBER"
+    a.body.day = 20261231
+    a.body.day_score = 50
+    a.g.score = 10000
+    a.g.state = bloodstream.game.LOST
+    settle(mut a, 5.0, 300.0, 240)
+    assert a.mode == END && !a.record && a.body.day_score == 50
+    // Whatever stands in a file that was tampered with, it has a name.
+    for d in [0u64, 7, 99999999, 20261399] { a.day = d; assert !a.day_name().is_empty() }
+}

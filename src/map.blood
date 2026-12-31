@@ -567,9 +567,10 @@ pub fn Map.bake(m: Map, mut c: bloodstream.ink.Canvas) needs { std.tasks.Tasks }
     while c.forge_next() {}
 }
 
-/// Paints tissue and vessels into the canvas and lays the heart ready; done once when a level
-/// opens. The pictures of the beating heart follow one at a time with `forge_next`.
-pub fn Map.open(m: Map, mut c: bloodstream.ink.Canvas) needs { std.tasks.Tasks } {
+/// All that is needed to paint a map, worked out once: its vessels in short pieces, where the
+/// veins open, and the flesh around them.
+pub struct Site { tubes: Vec<Tube>, mouths: Vec<P>, body: Body }
+pub fn Map.site(m: Map) -> Site {
     let tubes: Vec<Tube> = []
     let mouths: Vec<P> = []
     for at in 0..m.edges.len() {
@@ -588,9 +589,30 @@ pub fn Map.open(m: Map, mut c: bloodstream.ink.Canvas) needs { std.tasks.Tasks }
     let s = m.skin
     let place = bloodstream.heart.Place { wall: s.wall.mix(bloodstream.ink.rgb(0.62, 0.17, 0.27), 0.45).dim(0.36), air: s.warm.dim(1.25) }
     let body = Body { tubes: tubes.clone(), bits: m.bits.clone(), place, skin: s, heart: m.heart, size: m.size }
-    bake_all(mut c.base, body, c.w, c.scale)
+    Site { tubes, mouths, body }
+}
+/// Paints only the strip that begins `ix` strips down.
+pub fn Site.strip(s: Site, mut c: bloodstream.ink.Canvas, ix: u64) {
+    let n = c.w * bloodstream.ink.PLANES * ROWS
+    for i in ix * c.strip / ROWS..(ix + 1) * c.strip / ROWS { bake_rows(s.body, c.w, c.scale, i, mut c.base[i * n..(i + 1) * n]) }
+    let m = c.w / 8 * 4
+    for y in ix * c.strip..(ix + 1) * c.strip {
+        for i in y * m..(y + 1) * m { c.lean[i] = 0.0 }
+        lean_row(s.tubes, s.mouths, c.w / 8, c.scale, y, mut c.lean[y * m..(y + 1) * m])
+    }
+}
+
+/// Paints tissue and vessels into the canvas and lays the heart ready; done once when a level
+/// opens. The pictures of the beating heart follow one at a time with `forge_next`.
+pub fn Map.open(m: Map, mut c: bloodstream.ink.Canvas) needs { std.tasks.Tasks } {
+    let s = m.site()
+    bake_all(mut c.base, s.body, c.w, c.scale)
     for i in 0..c.lean.len() { c.lean[i] = 0.0 }
-    lean_all(mut c.lean, tubes, mouths, c.w / 8, c.scale)
+    lean_all(mut c.lean, s.tubes, s.mouths, c.w / 8, c.scale)
+    m.ready(s, mut c)
+}
+/// Lays the heart ready to be pictured, on a map that shows it.
+pub fn Map.ready(m: Map, site: Site, mut c: bloodstream.ink.Canvas) needs { std.tasks.Tasks } {
     c.arts.clear()
     c.made = 0
     c.drag = bloodstream.heart.Drag.none()
@@ -598,5 +620,5 @@ pub fn Map.open(m: Map, mut c: bloodstream.ink.Canvas) needs { std.tasks.Tasks }
     c.drag = bloodstream.heart.Drag.new(m.heart.x * c.scale, m.heart.y * c.scale, m.size * c.scale, c.w, c.h)
     let s = m.size * c.scale
     for _ in 0..bloodstream.heart.MOMENTS.len() { c.arts.push(bloodstream.heart.Art.none()) }
-    c.forge = bloodstream.heart.Forge { bits: m.bits.clone(), hide: bloodstream.heart.Hide.new(s), place, tubes, hx: m.heart.x, hy: m.heart.y, size: m.size, s }
+    c.forge = bloodstream.heart.Forge { bits: m.bits.clone(), hide: bloodstream.heart.Hide.new(s), place: site.body.place, tubes: site.tubes.clone(), hx: m.heart.x, hy: m.heart.y, size: m.size, s }
 }

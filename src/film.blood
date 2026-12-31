@@ -103,7 +103,7 @@ fn Reel.new_game(mut r: Reel, which: u64, wave: u64) {
     r.a.veil = 0.0
     r.a.chosen = 0u32
     r.a.build = .None
-    r.a.hint = 9
+    r.a.told = TOLD
     r.robot = false
 }
 /// Lets time pass unseen and unheard.
@@ -645,7 +645,7 @@ fn Reel.fusion(mut r: Reel) needs { std.sys.Stdio, std.tasks.Tasks } {
 fn Reel.parade(mut r: Reel) needs { std.sys.Stdio, std.tasks.Tasks } {
     let way: [u64; 2] = [1, 2]
     let d = along(r.a.g, way, 500.0, 280.0)
-    r.take(8.0)
+    r.take(10.0)
     r.heat_to = 0.62
     while r.rolls() {
         let t = r.beats()
@@ -656,19 +656,24 @@ fn Reel.parade(mut r: Reel) needs { std.sys.Stdio, std.tasks.Tasks } {
         let (x, y) = ride(r.a.g, way, d)
         r.lens = bloodstream.ink.Lens { x, y, zoom: 2.3, tilt: 0.1, soft: 2.0, light: 0.30 }
         r.sheet(1.0)
-        for m in 0..15u64 {
-            let here = ease((t - 0.7 - m.to_f32() * 0.24) * 0.8)
-            if here <= 0.0 { continue }
+        // First a few of them up close, then more and more, until all sixty are in view.
+        let far = ease(t / 6.0)
+        let zoom = to(2.7, 1.0, far)
+        let fx = to(340.0, 640.0, far)
+        let fy = to(122.0, 296.0, far)
+        for m in 0..60u64 {
             let phase = m.to_f32() * 1.9
-            let row = m % 3
-            let cx = 236.0 + (m / 3).to_f32() * 226.0 + (row % 2).to_f32() * 60.0 - (t - 4.0) * 17.0 + (1.0 - here) * 70.0
-            let cy = 100.0 + row.to_f32() * 158.0 + (t * 0.9 + phase).sin() * 5.0
-            let turn = 0.5 + (r.a.clock * 0.9 + m.to_f32()).sin() * 0.35
-            r.k.light(cx, cy, 86.0, bloodstream.stage.coat(8 + m).1, 0.12 * here)
-            bloodstream.stage.guard(mut r.k, 8 + m, cx, cy, 41.0 * (0.04 + 0.96 * here), 4, turn, 0.0, 0.0, false, r.a.clock, phase, 1.0, [])
-            r.a.type.write(mut r.k, bloodstream.cast.cell_name(8 + m), cx, cy + 60.0, 11.5, INK, here, 1.0, 1.7, .Middle)
+            let cx = 640.0 + ((640.0 + ((m % 12).to_f32() - 5.5) * 102.0) - fx) * zoom
+            let cy = 330.0 + ((46.0 + (m / 12).to_f32() * 98.0 + (t * 0.9 + phase).sin() * 3.0) - fy) * zoom
+            // They come one pair after the other, and only where the title leaves room.
+            let here = ease((t - 0.3 - (m / 4).to_f32() * 0.27) * 0.9).min(1.0 - ease((cy + 46.0 * zoom - 521.0) / 44.0))
+            if here <= 0.0 { continue }
+            if cx < -120.0 || cx > 1400.0 || cy < -140.0 || cy > 860.0 { continue }
+            let turn = 0.5 + (r.a.clock * 0.9 + phase).sin() * 0.35
+            bloodstream.stage.guard(mut r.k, 8 + m / 4, cx, cy, 21.0 * zoom * (0.04 + 0.96 * here), 4, 1 + m % 4, turn, 0.0, 0.0, false, r.a.clock, phase, 1.0, [])
+            r.a.type.write(mut r.k, bloodstream.cast.cell_name(8 + m / 4, 1 + m % 4), cx, cy + 38.0 * zoom, 7.0 * zoom, INK, here, 0.62 * zoom, 0.9 * zoom, .Middle)
         }
-        r.tell("15 FUSIONS.", GOLD, 1.6, 7.8)
+        r.tell("60 FUSIONS.", GOLD, 1.6, 9.8)
         r.print()
     }
 }
@@ -876,8 +881,8 @@ fn Reel.name(mut r: Reel) needs { std.sys.Stdio, std.tasks.Tasks } {
         r.a.type.glow(mut r.k, "BLOODSTREAM", 640.0, 56.0, 92.0, HOT, 0.12 + beat * 0.10, 32.0, 17.0, .Middle)
         r.a.type.write(mut r.k, "BLOODSTREAM", 640.0, 56.0, 92.0, bloodstream.ink.rgb(1.5 + beat * 0.4, 1.12, 1.04), 1.0, 4.3 + beat * 0.4, 17.0, .Middle)
         r.signed("A BLOODY TOWER DEFENSE, WRITTEN IN", 566.0, 25.0, r.shown(1.6, 99.0))
-        r.say("FREE FOR MAC", 614.0, 15.0, INK, r.shown(2.8, 99.0), 0.6)
-        r.say("GITHUB.COM/RICKTHEGREATEST/BLOODSTREAM", 650.0, 20.0, GOLD, r.shown(2.8, 99.0), 0.3)
+        r.say("FREE IN YOUR BROWSER AND FOR MAC", 614.0, 15.0, INK, r.shown(2.8, 99.0), 0.6)
+        r.say("RICKTHEGREATEST.GITHUB.IO/BLOODSTREAM", 650.0, 20.0, GOLD, r.shown(2.8, 99.0), 0.3)
         r.k.wash(BLACK, ease((t - 7.9) / 2.0))
         r.print()
     }
@@ -930,11 +935,11 @@ pub fn film(args: [str]) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } {
     r.mark("bloody")
     r.bloody()
     r.mark("levels")
-    r.played(0, 527)
-    r.level(5.0, wide(430.0, 300.0, 1.62, 0.03, 0.12), wide(500.0, 316.0, 1.45, 0.0, 0.10), "3 LEVELS.")
-    r.played(1, 617)
+    r.played(0, 578)
+    r.level(5.0, wide(408.0, 288.0, 1.62, 0.02, 0.08), wide(456.0, 304.0, 1.45, 0.0, 0.08), "3 LEVELS.")
+    r.played(1, 740)
     r.level(5.0, wide(420.0, 276.0, 1.62, -0.04, 0.14), wide(490.0, 300.0, 1.45, 0.0, 0.10), "60 WAVES.")
-    r.played(2, 609)
+    r.played(2, 507)
     r.falter()
     r.mark("written")
     r.written()
@@ -944,7 +949,7 @@ pub fn film(args: [str]) needs { std.sys.Stdio, std.sys.Fs, std.tasks.Tasks } {
     r.runs_to = 0.08
     r.open_to = 1.0
     r.heat_to = 0.55
-    r.played(1, 120)
+    r.played(1, 484)
     r.proof(0, 5.0, lines)
     r.new_game(2, 0)
     r.warm(3.0)

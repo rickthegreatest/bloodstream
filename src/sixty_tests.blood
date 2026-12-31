@@ -1,0 +1,173 @@
+/// The sixty fused cells at work: what each does to the invaders around it.
+namespace bloodstream.game
+
+/// One of the sixty by itself, in a wave that never ends by itself.
+fn one_of(kind: u64, path: u64) -> Game {
+    let g = calm(0, 1)
+    g.energy = 9999.0
+    assert g.place(0, 240.0, 230.0)
+    g.guards[0].kind = kind
+    g.guards[0].level = 4
+    g.guards[0].path = path
+    g.guards[0].rule = 0
+    g.retune()
+    g
+}
+/// Fills the stream near cell 0 with invaders that nothing kills, a little apart.
+fn crowd_around(mut g: Game, room: f32) -> u64 {
+    let n: u64 = 0
+    let s: f32 = 120.0
+    while s < 380.0 {
+        let i = tank(mut g, bloodstream.cast.COCCUS, s, 1.0e9)
+        if gap(g.foes[i].x, g.foes[i].y, 240.0, 230.0) < room { n += 1 } else { g.foes.truncate(i) }
+        s += 7.0
+    }
+    n
+}
+fn hurt_ones(g: Game) -> u64 { let n: u64 = 0; for f in g.foes { if f.hp < f.max { n += 1 } }; n }
+
+test "every one of the sixty goes for as many invaders at once as it says" {
+    for kind in bloodstream.cast.FUSED..bloodstream.cast.KINDS { for path in 1..=4u64 {
+        let g = one_of(kind, path)
+        let k = g.guards[0].stat
+        let there = crowd_around(mut g, k.range.min(140.0))
+        assert there >= 12
+        assert g.act(0, 0.0)
+        match k.form {
+            // One shot is enough only when it splashes, or when it never stops.
+            bloodstream.cast.SHOT | bloodstream.cast.HOME => assert g.shots.len() == k.shots && (k.shots >= 2 || k.splash > 0.0 || k.every == 1)
+            bloodstream.cast.GRAB => assert g.grabs.len() == k.shots && k.shots >= 2
+            bloodstream.cast.CHAIN => assert hurt_ones(g) == k.jumps + 1
+            bloodstream.cast.SNIPE => assert hurt_ones(g) == k.shots && k.shots >= 2
+            bloodstream.cast.WEB | bloodstream.cast.BURST => assert hurt_ones(g) == there
+            _ => assert hurt_ones(g) >= 1
+        }
+        // Never two arms or two shots for the same one while there are others.
+        for i in 0..g.shots.len() { for j in 0..i { assert g.shots[i].to != g.shots[j].to } }
+        for i in 0..g.grabs.len() { for j in 0..i { assert g.grabs[i].foe != g.grabs[j].foe } }
+    } }
+}
+
+test "an invader that a tagger found is hit harder by all others, by just as much as it says" {
+    let tagged: u64 = 0
+    for kind in bloodstream.cast.FUSED..bloodstream.cast.KINDS { for path in 1..=4u64 {
+        let g = one_of(kind, path)
+        let k = g.guards[0].stat
+        let plain = bloodstream.cast.stat(bloodstream.cast.NEUTRO, 1, 0)
+        let i = tank(mut g, bloodstream.cast.COCCUS, 240.0, 1.0e6)
+        let before = g.foes[i].hp
+        let _ = g.hit(i, 100.0, plain, 0u32)
+        let had = before - g.foes[i].hp
+        let _ = g.hit(i, 1.0, k, g.guards[0].id)
+        g.foes[i].rip = 0.0
+        let then = g.foes[i].hp
+        let _ = g.hit(i, 100.0, plain, 0u32)
+        assert near((then - g.foes[i].hp) / had, 1.0 + k.mark)
+        if k.mark > 0.0 { tagged += 1 }
+    } }
+    // All four painters, and two of each other pair that a B cell is half of, tag what they hit.
+    assert tagged == 4 + 2 * 4
+}
+
+test "one blow can stop an invader and throw it back, but it takes a while before the next one does" {
+    let g = one_of(bloodstream.cast.fusion(bloodstream.cast.PLATE, bloodstream.cast.MAST), 1)
+    let k = g.guards[0].stat
+    assert k.stun > 0.0 && k.push > 0.0
+    let i = tank(mut g, bloodstream.cast.COCCUS, 240.0, 1.0e6)
+    let at = g.foes[i].s
+    let _ = g.hit(i, 10.0, k, g.guards[0].id)
+    assert near(at - g.foes[i].s, k.push) && near(g.foes[i].frozen, k.stun)
+    let then = g.foes[i].s
+    g.foes[i].frozen = 0.0
+    let _ = g.hit(i, 10.0, k, g.guards[0].id)
+    assert g.foes[i].s == then && g.foes[i].frozen == 0.0
+    // Bosses stand firm, and stop for a moment only.
+    let b = tank(mut g, bloodstream.cast.TUMOUR, 240.0, 1.0e6)
+    let _ = g.hit(b, 10.0, k, g.guards[0].id)
+    assert g.foes[b].s == 240.0 && near(g.foes[b].frozen, k.stun * 0.3)
+}
+
+test "what a hit leaves behind counts by the beat: a slow cell leaves as much as a fast one" {
+    for kind in bloodstream.cast.FUSED..bloodstream.cast.KINDS { for path in 1..=4u64 {
+        let q = bloodstream.cast.stat(kind, 4, path)
+        let (a, b) = bloodstream.cast.parents(kind)
+        let (p, r) = bloodstream.cast.roots(path)
+        let beats = q.every.to_f32() / 4.0
+        if b == bloodstream.cast.MAST && r == 1 { assert near(q.push / beats, 13.0) }
+        if a == bloodstream.cast.MAST && p == 1 { assert near(q.push / beats, 13.0) }
+        if a == bloodstream.cast.PLATE && p == 2 || b == bloodstream.cast.PLATE && r == 2 { assert near(q.rip / beats, 0.8) }
+    } }
+}
+
+test "a cell with several streams holds on to an invader with each of them" {
+    let kind = bloodstream.cast.fusion(bloodstream.cast.NEUTRO, bloodstream.cast.BCELL)
+    for path in 1..=4u64 {
+        let g = one_of(kind, path)
+        let k = g.guards[0].stat
+        let id = g.guards[0].id
+        let n = k.shots
+        for i in 0..n { let _ = tank(mut g, bloodstream.cast.COCCUS, 200.0 + i.to_f32() * 20.0, 1.0e9); g.foes[i].hp = 1.0e6; g.foes[i].max = 1.0e6 }
+        let first: Vec<f32> = []
+        for round in 0..6u64 {
+            for i in 0..n {
+                let had = g.foes[i].hp
+                g.foes[i].mark = 0.0
+                g.foes[i].rip = 0.0
+                g.sixteenth += 1
+                let _ = g.hit(i, 1000.0, k, id)
+                let lost = had - g.foes[i].hp
+                if round == 0 { first.push(lost) } else { assert (lost / first[i] / (1.0 + round.to_f32() * k.ramp) - 1.0).abs() < 0.03 }
+            }
+        }
+        // A new one takes the place of the one that was left alone the longest; the others keep theirs.
+        let new = tank(mut g, bloodstream.cast.COCCUS, 300.0, 1.0e6)
+        g.sixteenth += 1
+        let _ = g.hit(new, 1000.0, k, id)
+        let held = g.guards[0].holds
+        let kept: u64 = 0
+        for i in 0..std.num.min(n, 3) { for f in 0..n { if held[i].prey == g.foes[f].id && held[i].heat >= 5.0 { kept += 1 } } }
+        assert kept == n - 1
+    }
+}
+
+test "which way a cell is seen to look changes nothing in the fight" {
+    for which in 0..3u64 {
+        let g = Game.begin(bloodstream.run.Plan.new(which, 77u32, 1), 30)
+        let h = g.clone()
+        let a = bloodstream.bot.Bot.new(g, bloodstream.bot.CLEVER)
+        let b = bloodstream.bot.Bot.new(h, bloodstream.bot.CLEVER)
+        for n in 0..60 * 150u64 {
+            a.play(mut g)
+            b.play(mut h)
+            g.step(1.0 / 60.0)
+            h.step(1.0 / 60.0)
+            for t in mut h.guards { t.turn = n.to_f32() * 0.7 }
+            g.pings.clear()
+            h.pings.clear()
+        }
+        assert g.wave > 2 && g.numbers() == h.numbers() && g.foes.len() == h.foes.len()
+        for i in 0..g.foes.len() { assert g.foes[i].x == h.foes[i].x && g.foes[i].hp == h.foes[i].hp }
+    }
+}
+test "a cell turns to its prey the short way round, and gets there" {
+    for (from, to) in [(0.1f32, 6.2f32), (-3.0, 3.0), (3.1, -3.1), (0.0, 3.0), (12.0, 0.0)] {
+        let a = from
+        let gone: f32 = 0.0
+        for _ in 0..60u64 { let b = towards(a, to, 16.0 / 60.0); gone += (b - a).abs(); a = b }
+        assert (a - to).cos() > 0.9999 && gone <= 3.1416
+    }
+}
+
+test "a fused cell from before there were sixty still fights, and one that cannot exist is refused" {
+    for kind in bloodstream.cast.FUSED..bloodstream.cast.KINDS {
+        let g = one_of(kind, 0)
+        g.state = REST
+        g.due.clear()
+        let all = g.numbers()
+        let .Some(h) = Game.from_numbers(all, 0) else { assert false; return }
+        assert h.guards[0].kind == kind && alike(h.guards[0].stat, one_of(kind, 1).guards[0].stat)
+        for path in 1..=4u64 { g.guards[0].path = path; let .Some(q) = Game.from_numbers(g.numbers(), 0) else { assert false; return }; assert q.guards[0].path == path && alike(q.guards[0].stat, one_of(kind, path).guards[0].stat) }
+        g.guards[0].path = 5
+        assert Game.from_numbers(g.numbers(), 0) is .None
+    }
+}

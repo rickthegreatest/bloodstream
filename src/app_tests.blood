@@ -39,10 +39,10 @@ test "a cell can be bought, grown along a path, aimed, sold and undone" {
     assert a.build is .None && a.mode == PLAY
     click(mut a, x, y)
     assert a.chosen != 0u32 && a.options(0) == 1
-    let r = option_box(a.sheet(), 0)
+    let r = option_box(a.sheet(), a.g.guards[0].level, 0)
     click(mut a, r.x + 9.0, r.y + 9.0)
     assert a.g.guards[0].level == 2 && a.options(0) == 2
-    let q = option_box(a.sheet(), 1)
+    let q = option_box(a.sheet(), a.g.guards[0].level, 1)
     click(mut a, q.x + 9.0, q.y + 9.0)
     assert a.g.guards[0].level == 3 && a.g.guards[0].path == 2
     let t = aim_box(a.sheet())
@@ -75,10 +75,10 @@ test "everything the player does can be heard" {
     assert a.g.place(5, 274.0, 233.0)
     for i in 0..2u64 { assert a.g.raise(i, 0) }
     click(mut a, 230.0, 230.0)
-    let grow = option_box(a.sheet(), 0)
+    let grow = option_box(a.sheet(), a.g.guards[0].level, 0)
     assert heard(mut a, hand(grow.x + 9.0, grow.y + 9.0), bloodstream.game.P_RAISE)
     assert a.g.raise(1, 1)
-    let fuse = option_box(a.sheet(), 0)
+    let fuse = option_box(a.sheet(), a.g.guards[0].level, 0)
     assert heard(mut a, hand(fuse.x + 9.0, fuse.y + 9.0), bloodstream.game.P_FUSE)
     assert heard(mut a, hand(GO.x + 9.0, GO.y + 9.0), bloodstream.game.P_WAVE)
     let sell = sell_box(a.sheet())
@@ -94,7 +94,7 @@ test "the gold plus between two grown cells opens the sheet that fuses them" {
     for i in 0..2u64 { assert a.g.raise(i, 0) && a.g.raise(i, 1) }
     click(mut a, 263.0, 233.0)
     assert a.chosen == a.g.guards[0].id && a.options(0) == 1
-    let fuse = option_box(a.sheet(), 0)
+    let fuse = option_box(a.sheet(), a.g.guards[0].level, 0)
     click(mut a, fuse.x + 9.0, fuse.y + 9.0)
     assert a.g.guards.len() == 1 && a.g.guards[0].kind == bloodstream.cast.fusion(0, 5)
 }
@@ -107,7 +107,8 @@ test "two grown neighbours fuse from the sheet" {
     click(mut a, 230.0, 230.0)
     assert a.options(0) == 1
     press(mut a, 32u16)
-    assert a.g.guards.len() == 1 && a.g.guards[0].kind == bloodstream.cast.fusion(0, 5) && a.options(0) == 0
+    // From now on it can only ripen: harder, faster or further.
+    assert a.g.guards.len() == 1 && a.g.guards[0].kind == bloodstream.cast.fusion(0, 5) && a.options(0) == 3
 }
 
 test "frozen time stops the infection but not the builder" {
@@ -126,10 +127,30 @@ test "frozen time stops the infection but not the builder" {
     assert a.g.time > t
 }
 
+test "nothing happens in the dark while a level opens" {
+    let a = begin(0)
+    a.g.energy = 1000.0
+    let (x, y) = spot(a)
+    press(mut a, 18u16)
+    a.g.next_wave()
+    let time = a.g.time
+    a.veil = 1.0
+    a.ready = 0.4
+    assert a.dark()
+    // A hand that paints a level can take a while on a slow computer.
+    for _ in 0..200 { a.settle = 3; a.frame(bloodstream.mac.Input { x, y, inside: true, down: true, pressed: true, keys: [53u16] }, 1.0 / 60.0) }
+    assert a.g.time == time && a.g.guards.len() == 0 && a.mode == PLAY && a.build is .Some(_)
+    a.ready = 1.0
+    settle(mut a, x, y, 60)
+    assert a.g.time > time && a.veil == 0.0
+    click(mut a, x, y)
+    assert a.g.guards.len() == 1
+}
+
 test "a memory is chosen by click or key, and the game waits for it" {
     for way in 0..2u64 {
         let a = begin(1)
-        a.g.wave = 3
+        a.g.wave = 4
         a.g.state = bloodstream.game.FIGHT
         a.g.unpaid = true
         settle(mut a, 5.0, 300.0, 40)
@@ -167,7 +188,7 @@ test "pause stops the world, speed doubles it, both can be undone" {
     let t = a.g.time
     settle(mut a, 5.0, 300.0, 60)
     assert a.g.time == t
-    click(mut a, choice(0).x + 9.0, choice(0).y + 9.0)
+    click(mut a, a.choice(0).x + 9.0, a.choice(0).y + 9.0)
     assert a.mode == PLAY
     press(mut a, 48u16)
     let from = a.g.time
@@ -185,25 +206,254 @@ test "losing shows the end and a click starts over" {
     press(mut a, 36u16)
     let n: u64 = 0
     while a.mode != END && n < 400 { settle(mut a, 5.0, 300.0, 60); n += 1 }
-    assert a.mode == END && a.g.state == bloodstream.game.LOST && !a.saved && a.far[2] == a.g.wave
-    settle(mut a, 5.0, 300.0, 60)
-    click(mut a, choice(0).x + 9.0, choice(0).y + 9.0)
-    settle(mut a, 5.0, 300.0, 90)
-    assert a.mode == PLAY && a.g.which == 2 && a.g.lives == bloodstream.game.LIVES
+    assert a.mode == END && a.g.state == bloodstream.game.LOST && !a.saved && a.body.far[2] == a.g.wave && a.body.score[2] == a.g.score && a.body.strain[2] == 1
+    // First comes the same infection again, now that it is known; a new one differs.
+    assert a.menu() == [REPLAY, AGAIN, LEAVE]
+    for way in 0..2u64 {
+        let was = a.g.plan.seed
+        settle(mut a, 5.0, 300.0, 60)
+        click(mut a, a.choice(way).x + 9.0, a.choice(way).y + 9.0)
+        settle(mut a, 5.0, 300.0, 90)
+        assert a.mode == PLAY && a.g.which == 2 && a.g.lives == bloodstream.game.LIVES && a.g.wave == 0 && (a.g.plan.seed == was) == (way == 0)
+        a.g.lives = 0
+        a.g.state = bloodstream.game.LOST
+        settle(mut a, 5.0, 300.0, 100)
+        assert a.mode == END
+    }
 }
 
 test "winning earns hearts, opens the next map, and can go on endlessly" {
-    for way in 0..2u64 {
+    for way in 0..3u64 {
         let a = begin(0)
         a.g.wave = bloodstream.cast.WAVES
         a.g.state = bloodstream.game.WON
         settle(mut a, 5.0, 300.0, 200)
-        assert a.mode == END && a.best[0] == 3 && a.far[0] == bloodstream.cast.WAVES && !a.saved
-        click(mut a, choice(way).x + 9.0, choice(way).y + 9.0)
+        // Three hearts open two strains at once, and holding a map is a feat.
+        assert a.mode == END && a.hearts(0, 1) == 3 && a.body.far[0] == bloodstream.cast.WAVES && !a.saved
+        assert a.body.strain == [3u64, 1, 1] && a.level[0] == 3 && a.has_feat(0) && !a.has_feat(1)
+        let menu = a.menu()
+        assert menu == [ONWARD, HARDER, ENDLESS, AGAIN, LEAVE]
+        let line = [0u64, 2, 1][way]
+        click(mut a, a.choice(line).x + 9.0, a.choice(line).y + 9.0)
         settle(mut a, 5.0, 300.0, 90)
         assert a.mode == PLAY
-        if way == 0 { assert a.g.which == 1 && !a.g.endless } else { assert a.g.which == 0 && a.g.endless && a.g.can_call() }
+        if way == 0 { assert a.g.which == 1 && !a.g.endless } else if way == 1 { assert a.g.which == 0 && a.g.endless && a.g.offer.len() == 3 && a.steps() == 0; press(mut a, 18u16); assert a.g.offer.is_empty() && a.g.can_call() } else { assert a.g.which == 0 && a.g.plan.strain == 3 && a.g.open[bloodstream.cast.LOCKED] && !a.g.open[bloodstream.cast.LOCKED + 1] }
     }
+}
+
+test "the arrows on the title pick a strain, but none that is still closed" {
+    let a = App.new()
+    a.body.strain[1] = 3
+    a.level[1] = 3
+    settle(mut a, 5.0, 400.0, 60)
+    click(mut a, more(1).x + 9.0, more(1).y + 9.0)
+    assert a.level[1] == 3 && a.mode == TITLE
+    click(mut a, less(1).x + 9.0, less(1).y + 9.0)
+    assert a.level[1] == 2 && !a.going
+    click(mut a, part(1).x + 40.0, part(1).y + 20.0)
+    settle(mut a, 5.0, 400.0, 90)
+    assert a.mode == PLAY && a.g.which == 1 && a.g.plan.strain == 2
+}
+
+test "today's infection is the same whenever it is started, and only its best score counts" {
+    let seen: Vec<u32> = []
+    for n in 0..2u64 {
+        let a = App.new()
+        a.today = 20261230
+        a.salt = 5u32 + n.to_u32()
+        // Whoever has never played finds only the way to the book; the rest comes after the first run.
+        assert a.doors() == [SAME]
+        a.body.far[0] = 3
+        assert a.doors() == [DAILY, SAME]
+        settle(mut a, 5.0, 400.0, 60 + n * 17)
+        let d = door(0, 2)
+        click(mut a, d.x + 40.0, d.y + 20.0)
+        settle(mut a, 5.0, 400.0, 90)
+        let (map, strain, seed) = daily(20261230)
+        assert a.mode == PLAY && a.day == 20261230 && a.g.which == map && a.g.plan.strain == strain && a.g.plan.seed == seed && a.g.open[bloodstream.cast.CARDS - 1]
+        seen.push(a.g.plan.seed)
+        a.g.score = 1200
+        a.g.lives = 0
+        a.g.state = bloodstream.game.LOST
+        settle(mut a, 5.0, 300.0, 100)
+        assert a.mode == END && a.body.day == 20261230 && a.body.day_score == 1200 && a.body.score == [0u64, 0, 0]
+    }
+    assert seen[0] == seen[1]
+    // Another day brings another one.
+    let same: u64 = 0
+    for d in 20260101..20260129u64 { if daily(d).2 == daily(d + 1).2 { same += 1 } }
+    assert same == 0
+}
+
+test "a run that was left goes on where it was" {
+    let a = begin(1)
+    a.g.energy = 3000.0
+    let bot = bloodstream.bot.Bot.new(a.g, bloodstream.bot.CLEVER)
+    let n: u64 = 0
+    while (a.g.wave < 5 || a.g.state != bloodstream.game.REST) && n < 30000 { bot.play(mut a.g); if !a.g.offer.is_empty() { let _ = a.g.learn(0) }; settle(mut a, 5.0, 300.0, 1); n += 1 }
+    assert a.mode == PLAY && !a.kept.is_empty() && a.g.state == bloodstream.game.REST
+    let was = a.g.numbers()
+    // Through the menu back to the title.
+    press(mut a, 53u16)
+    click(mut a, a.choice(2).x + 9.0, a.choice(2).y + 9.0)
+    settle(mut a, 5.0, 400.0, 120)
+    assert a.mode == TITLE && a.kept.len() == was.len() + 1
+    let d = door(0, 3)
+    click(mut a, d.x + 40.0, d.y + 20.0)
+    settle(mut a, 5.0, 400.0, 1)
+    while a.going || a.veil > 0.9 { settle(mut a, 5.0, 400.0, 1) }
+    assert a.mode == PLAY && a.g.which == 1 && a.g.state == bloodstream.game.REST
+    let now = a.g.numbers()
+    assert now.len() == was.len()
+    // Numbers for new cells aside, everything is as it was.
+    for i in 0..was.len() { if i != 18 { assert (now[i] - was[i]) * (now[i] - was[i]) <= 1 } }
+    // When a run is over there is nothing left to go on with.
+    a.g.lives = 0
+    a.g.state = bloodstream.game.LOST
+    settle(mut a, 5.0, 300.0, 100)
+    assert a.mode == END && a.kept.is_empty() && a.parked
+}
+
+test "a feat is seen at once and opens its card" {
+    let a = begin(0)
+    assert !a.g.open[bloodstream.cast.CLONES]
+    a.g.marks.fused = 3
+    settle(mut a, 5.0, 300.0, 2)
+    assert a.has_feat(4) && a.g.open[bloodstream.cast.CLONES] && a.fresh == [4u64] && a.toast > 0.0 && !a.saved
+    settle(mut a, 5.0, 300.0, 60)
+    assert a.fresh.len() == 1
+}
+
+test "cards can be dealt anew for energy, or left for energy" {
+    for way in 0..2u64 {
+        let a = begin(1)
+        a.g.wave = 3
+        a.g.state = bloodstream.game.FIGHT
+        a.g.unpaid = true
+        a.g.wave = 4
+        a.g.energy = 500.0
+        settle(mut a, 5.0, 300.0, 40)
+        assert a.g.offer.len() == 3
+        let had = a.g.energy
+        let cost = a.g.shuffle_price()
+        if way == 0 { click(mut a, SHUFFLE.x + 30.0, SHUFFLE.y + 20.0) } else { press(mut a, 21u16) }
+        assert a.g.offer.len() == 3 && a.g.energy == had - cost && a.g.shuffle_price() == cost * 2.0
+        settle(mut a, 5.0, 300.0, 40)
+        let gift = a.g.leave_price()
+        if way == 0 { click(mut a, INSTEAD.x + 30.0, INSTEAD.y + 20.0) } else { press(mut a, 23u16) }
+        assert a.g.offer.is_empty() && a.g.energy == had - cost + gift
+    }
+}
+
+test "each of the sixty is news when it is made for the first time, and is remembered" {
+    let a = begin(0)
+    let count: u64 = 0
+    // The same pair four ways, then the first of them once more, now asked for from the other side.
+    for (p, q, new, from) in [(1u64, 1u64, true, 0u64), (2, 1, true, 0), (1, 2, true, 0), (2, 2, true, 1), (1, 1, false, 1)] {
+        a.g.energy = 9000.0
+        while !a.g.guards.is_empty() { a.g.sell(0) }
+        assert a.g.place(0, 230.0, 230.0) && a.g.place(5, 274.0, 233.0)
+        assert a.g.raise(0, 0) && a.g.raise(0, p) && a.g.raise(1, 0) && a.g.raise(1, q)
+        a.first = 0u32
+        let kind = bloodstream.cast.fusion(0, 5)
+        let path = bloodstream.cast.blend(0, p, 5, q)
+        assert a.has_made(kind, path) == !new
+        a.lift(from, 0)
+        assert a.g.guards.len() == 1 && a.g.guards[0].kind == kind && a.g.guards[0].path == path
+        if new { count += 1 }
+        assert a.has_made(kind, path) && a.made_all() == count && (a.first == a.g.guards[0].id) == new
+    }
+    // The body keeps it when the run is over.
+    let kept = a.body.numbers()
+    let .Some(b) = bloodstream.saves.Body.from(kept) else { assert false; return }
+    assert b.made == a.body.made && count == 4
+}
+
+test "a fused cell ripens from its sheet as often as one can pay" {
+    let a = begin(0)
+    a.g.energy = 90000.0
+    assert a.g.place(0, 230.0, 230.0) && a.g.place(5, 274.0, 233.0)
+    for i in 0..2u64 { assert a.g.raise(i, 0) && a.g.raise(i, 1) }
+    assert a.g.fuse(0, 1)
+    click(mut a, 230.0, 230.0)
+    let hurt = a.g.guards[0].stat.hurt
+    let cost = a.g.grow_price(0, 0)
+    for n in 1..=3u64 { press(mut a, 32u16); assert a.g.guards[0].ripe == n }
+    assert (a.g.guards[0].stat.hurt / hurt - 1.728).abs() < 0.01 && a.g.grow_price(0, 0) > cost * 2.0
+    settle(mut a, 5.0, 300.0, 1)
+    assert a.has_feat(10)
+    // Every button goes its own way: the second makes it faster, the third lets it reach further.
+    let (far, fast) = (a.g.guards[0].stat.range, a.g.guards[0].rate)
+    press(mut a, 34u16)
+    press(mut a, 31u16)
+    press(mut a, 31u16)
+    let t = a.g.guards[0]
+    assert (t.ripe, t.quick, t.wide) == (6u64, 1u64, 2u64) && (t.rate / fast - 1.2).abs() < 0.001 && (t.stat.range / far - 1.4).abs() < 0.001 && (t.stat.hurt / hurt - 1.728).abs() < 0.01
+    let b = option_box(a.sheet(), 4, 1)
+    click(mut a, b.x + 40.0, b.y + 10.0)
+    assert a.g.guards[0].quick == 2
+    // One that hits anywhere has nothing to gain from a longer reach.
+    a.g.guards[0].kind = bloodstream.cast.fusion(3, 5)
+    a.g.retune()
+    assert a.options(0) == 2 && !a.g.raise(0, 2)
+    let had = a.g.guards[0].ripe
+    press(mut a, 31u16)
+    assert a.g.guards[0].ripe == had
+    // And one that hits on every note cannot go faster: its second button is the longer reach.
+    a.g.guards[0].kind = bloodstream.cast.fusion(0, 3)
+    a.g.retune()
+    assert a.options(0) == 2 && !a.g.raise(0, 1)
+    press(mut a, 34u16)
+    assert a.g.guards[0].ripe == had + 1 && a.g.guards[0].wide == 3
+}
+
+test "the word at a lymph node keeps clear of cells, of their lines and of an open sheet" {
+    for map in 0..3u64 {
+        let a = begin(map)
+        a.g.energy = 90000.0
+        for l in a.g.plan.lymph {
+            assert a.beside_node(l.x, l.y) is .Some(_)
+            // Cells all around it, as near as the tissue allows.
+            for n in 0..12u64 {
+                let b = n.to_f32() * 0.5236
+                for r in [40.0f32, 48.0, 56.0, 66.0] { if a.g.refuse(l.x + b.cos() * r, l.y + b.sin() * r) is .None { let _ = a.g.place(n % 6, l.x + b.cos() * r, l.y + b.sin() * r); break } }
+            }
+        }
+        for t in a.g.guards.clone() {
+            a.chosen = t.id
+            let s = a.sheet()
+            for l in a.g.plan.lymph {
+                let .Some((x, y)) = a.beside_node(l.x, l.y) else { continue }
+                assert x + 26.0 < s.x || x - 26.0 > s.x + s.w || y + 12.0 < s.y || y - 4.0 > s.y + s.h
+                for q in a.g.guards { assert (q.x - x).abs() >= 46.0 || (q.y - y - 3.0).abs() >= 25.0 }
+            }
+        }
+        assert a.g.guards.len() > 6
+    }
+}
+
+test "a hand shows each thing when it is of use, until you have done it" {
+    let a = begin(0)
+    settle(mut a, 5.0, 300.0, 2)
+    assert a.hinting == H_BUILD
+    let (x, y) = a.spot
+    a.g.energy = 60.0
+    assert a.g.place(0, x, y)
+    settle(mut a, 5.0, 300.0, 2)
+    // No energy for another one: then it points at the button.
+    assert a.hinting == H_START && a.told == 0
+    press(mut a, 36u16)
+    settle(mut a, 5.0, 300.0, 2)
+    assert a.told == 3 && a.hinting == HINTS
+    a.g.energy = 100.0
+    settle(mut a, 5.0, 300.0, 2)
+    assert a.hinting == H_GROW && a.grows(false) is .Some(_)
+    assert a.g.raise(0, 0)
+    settle(mut a, 5.0, 300.0, 2)
+    assert a.told == 11 && a.hinting == HINTS
+    a.told = TOLD
+    settle(mut a, 5.0, 300.0, 2)
+    assert a.hinting == HINTS && !a.hint_shown()
 }
 
 test "holding the mouse button hurts nothing: only cells fight" {
@@ -221,16 +471,20 @@ fn mash(seed: u32, frames: u64) -> u64 {
     let dice = bloodstream.flow.Dice.new(seed)
     let a = App.new()
     let k = bloodstream.ink.Canvas.new(1280, 720)
-    let codes: [u16; 24] = [18u16, 19u16, 20u16, 21u16, 23u16, 22u16, 26u16, 28u16, 36u16, 49u16, 48u16, 32u16, 34u16, 31u16, 17u16, 7u16, 53u16, 35u16, 46u16, 36u16, 32u16, 34u16, 11u16, 49u16]
+    let codes: [u16; 24] = [18u16, 19u16, 20u16, 21u16, 23u16, 22u16, 26u16, 28u16, 36u16, 49u16, 48u16, 32u16, 34u16, 31u16, 17u16, 7u16, 53u16, 35u16, 124u16, 36u16, 32u16, 34u16, 11u16, 49u16]
+    a.body.strain = [8, 3, 1]
+    a.today = 20260000 + seed.to_u64()
     let most: u64 = 0
     for i in 0..frames {
         if i % 1500 == 700 { a.g.energy += 1500.0 }
+        // Now and then the end comes, one way or the other.
+        if i % 2900 == 2800 && a.mode == PLAY { a.g.state = if i / 2900 % 2 == 0 { bloodstream.game.WON } else { bloodstream.game.LOST } }
         let keys: Vec<u16> = []
         if dice.roll() < 0.06 { keys.push(codes[(dice.roll() * 23.99).to_u64()]) }
         let hit = dice.roll() < 0.10
         let x = if hit { dice.roll() * 1400.0 - 60.0 } else { a.x }
         let y = if hit { dice.roll() * 800.0 - 40.0 } else { a.y }
-        a.update(bloodstream.mac.Input { x, y, inside: true, down: dice.roll() < 0.4, pressed: hit, alt: dice.roll() < 0.01, keys }, 1.0 / 60.0)
+        a.frame(bloodstream.mac.Input { x, y, inside: true, down: dice.roll() < 0.4, pressed: hit, alt: dice.roll() < 0.01, keys }, 1.0 / 60.0)
         if a.swap() { a.baked = a.g.which }
         a.draw(mut k)
         most = std.num.max(most, k.cmds.len())
@@ -241,3 +495,54 @@ fn mash(seed: u32, frames: u64) -> u64 {
 test "mashing buttons never breaks it, one" { for s in 1..=3u32 { assert mash(s * 7u32, 9000) < 30000 } }
 test "mashing buttons never breaks it, two" { for s in 4..=6u32 { assert mash(s * 7u32, 9000) < 30000 } }
 test "mashing buttons never breaks it, three" { for s in 7..=9u32 { assert mash(s * 7u32, 9000) < 30000 } }
+
+/// The picture of this moment, with a shock wave around the open sheet and the bars, or without.
+fn seen(mut a: App, wave: bool) -> bloodstream.ink.Canvas needs { std.tasks.Tasks } {
+    let k = bloodstream.ink.Canvas.new(1280, 720)
+    a.g.shocks.clear()
+    if wave {
+        for (x, y) in [(a.sheet().x + 150.0, a.sheet().y + 90.0), (640.0f32, 40.0f32), (640.0, 660.0)] {
+            for r in [40.0f32, 90.0, 140.0] { a.g.shocks.push(bloodstream.game.Shock { x, y, r, speed: 0.0, life: 1.0, max: 1.0, ink: BLACK, push: 22.0 }) }
+        }
+    }
+    a.draw(mut k)
+    k.render()
+    k
+}
+test "a shock wave rolls under the panels, and never bends what is written on them" {
+    provide { std.tasks.PoolTasks } {
+        let a = begin(0)
+        a.g.energy = 1000.0
+        let (x, y) = spot(a)
+        press(mut a, 18u16)
+        click(mut a, x, y)
+        press(mut a, 53u16)
+        click(mut a, x, y)
+        assert a.chosen > 0u32
+        a.g.sparks.clear()
+        a.g.coins.clear()
+        let plain = seen(mut a, false)
+        let rolling = seen(mut a, true)
+        assert !rolling.ripples.is_empty() && rolling.calm.len() >= 5
+        let s = a.sheet()
+        let (on, off): (u64, u64) = (0, 0)
+        for i in 0..plain.out.len() {
+            if plain.out[i] == rolling.out[i] { continue }
+            let px = (i % 1280).to_f32()
+            let py = (i / 1280).to_f32()
+            // The wave shows as a ring as well, and it lies under the panels too: a little light comes through.
+            let bent = false
+            for shift in [0u32, 8, 16] { let d = (plain.out[i] >> shift & 255u32).to_i64() - (rolling.out[i] >> shift & 255u32).to_i64(); if d > 24 || d < -24 { bent = true } }
+            if !bent { continue }
+            if px > s.x + 1.0 && px < s.x + s.w - 1.0 && py > s.y + 1.0 && py < s.y + s.h - 1.0 || py > 642.0 { on += 1 } else { off += 1 }
+        }
+        assert on == 0
+        assert off > 100
+        // Under a whole page nothing moves on, so there nothing may be bent at all.
+        for (mode, offer) in [(BOOK, false), (PAUSE, false), (END, false), (TITLE, false), (PLAY, true)] {
+            a.mode = mode
+            a.g.offer = if offer { [3, 0, 9] } else { [] }
+            assert seen(mut a, true).ripples.is_empty()
+        }
+    }
+}

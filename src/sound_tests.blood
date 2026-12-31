@@ -42,3 +42,21 @@ test "the heart is heard on time" {
     let gap = s.voices[2].wait - s.voices[0].wait
     assert gap >= 192 && gap <= 288
 }
+
+test "every event of a run has a sound of its own, and none of them breaks or clips" {
+    for w in 0..3u64 { for kind in 0..=bloodstream.game.P_REVIVE {
+        if kind == bloodstream.game.P_STEP { continue }
+        for tone in [0u64, 3, 11, 400] {
+            let g = bloodstream.game.Game.crowd(w, 2u32, 10)
+            let s = Sound.new()
+            s.mark = 0.0
+            let quiet = s.voices.len()
+            s.hear(g, [bloodstream.game.Ping { kind, x: 300.0, tone, power: 1.0, at: 0.0 }], 0.0)
+            assert s.voices.len() > quiet
+            let mix = Vec.filled<f32>(512, 0.0)
+            let peak: f32 = 0.0
+            for _ in 0..80u64 { s.fill(mut mix); for x in mix { assert x.is_finite(); peak = peak.max(x.abs()) } }
+            assert peak > 0.0005 && peak <= 0.95
+        }
+    } }
+}

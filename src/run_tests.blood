@@ -1,0 +1,169 @@
+namespace bloodstream.run
+
+test "a wave reads as it is written" {
+    let q = read("S14:3! C30:1@8/2*")
+    assert q.len() == 2
+    assert q[0].kind == bloodstream.cast.SPIRAL && q[0].count == 14 && q[0].gap == 0.75 && q[0].dormant && !q[0].medic && q[0].door == 9
+    assert q[1].kind == bloodstream.cast.COCCUS && q[1].count == 30 && q[1].gap == 0.25 && q[1].at == 8.0 && q[1].door == 2 && q[1].medic
+    for s in SHAPES { assert threat(read(s)) > 100.0 }
+}
+
+test "every run is sound: twenty waves, a boss halfway, all three classes, and an end that never comes" {
+    for m in 0..3u64 { for seed in 1..=60u32 { for strain in [1u64, 2, 8] {
+        let p = Plan.new(m, seed * 977u32, strain)
+        assert p.waves.len() == bloodstream.cast.WAVES && p.lymph.len() == 3
+        let met = [false, false, false]
+        for n in 1..=46u64 {
+            let total: u64 = 0
+            let bosses: u64 = 0
+            let groups = p.wave(n)
+            for q in groups {
+                assert q.count > 0 && q.gap > 0.0 && q.kind < bloodstream.cast.FOES
+                total += q.count
+                if bloodstream.cast.breed(q.kind).boss { bosses += 1 }
+            }
+            assert total >= 1 && total < 240
+            if n <= 9 { met[class_of(groups)] = true }
+            assert bosses == (if n % 10 == 0 || (n > 20 && n % 5 == 0) { if strain == 8 { 2u64 } else { 1u64 } } else { 0u64 })
+        }
+        assert met[0] && met[1] && met[2]
+        let count: u64 = 0
+        for q in p.wave(1) { count += q.count }
+        assert count <= 32
+    } } }
+}
+
+test "no two runs are alike, and one number always gives the same run" {
+    for m in 0..3u64 {
+        let same: u64 = 0
+        let first = Plan.new(m, 1u32, 1)
+        for seed in 2..=40u32 {
+            let p = Plan.new(m, seed, 1)
+            let twin = Plan.new(m, seed, 1)
+            for n in 1..=26u64 { assert p.wave(n) == twin.wave(n) }
+            assert p.boss == twin.boss && p.lean == twin.lean
+            for n in 4..=19u64 { if n != 10 && p.wave(n) == first.wave(n) { same += 1 } }
+        }
+        assert same < 39
+    }
+    let bosses = [0u64, 0, 0]
+    let leans = [0u64, 0, 0]
+    for seed in 1..=300u32 {
+        let p = Plan.new(1, seed, 1)
+        bosses[if p.boss == bloodstream.cast.MEASLES { 0 } else if p.boss == bloodstream.cast.FILM { 1 } else { 2 }] += 1
+        leans[p.lean] += 1
+    }
+    for i in 0..3u64 { assert bosses[i] > 70 && leans[i] > 70 }
+}
+
+test "swollen lymph nodes lie outside the vessels, apart, with room around them" {
+    for m in 0..3u64 {
+        let map = bloodstream.map.Map.new(m)
+        for (x, y) in places(m) {
+            assert map.wall(x, y) > 30.0
+            let g = bloodstream.game.Game.crowd(m, 3u32, 10)
+            g.plan.lymph = [Lymph { x, y, gift: 0 }]
+            assert g.refuse(x, y) is .Some(_)
+            // At least four cells side by side fit within its reach.
+            let room: u64 = 0
+            for k in 0..36u64 { let a = k.to_f32() * 0.1745; if g.refuse(x + a.cos() * 60.0, y + a.sin() * 60.0) is .None { room += 1 } }
+            assert room >= 16
+        }
+        for seed in 1..=40u32 {
+            let p = Plan.new(m, seed, 1)
+            for i in 0..3u64 { for j in 0..i { assert p.lymph[i].gift != p.lymph[j].gift && std.f32.hypot(p.lymph[i].x - p.lymph[j].x, p.lymph[i].y - p.lymph[j].y) > 170.0 } }
+        }
+    }
+}
+
+/// How many groups of a run carry each trait: slime, healing, getting up again, and a giant.
+fn traits(p: Plan) -> [u64; 4] {
+    let n = [0u64, 0, 0, 0]
+    for w in p.waves { for q in w { if q.slime { n[0] += 1 }; if q.medic { n[1] += 1 }; if q.dormant { n[2] += 1 }; if q.giant { n[3] += 1 } } }
+    n
+}
+
+test "strain 2 brings mutants, all three sorts of them, and strain 1 has few" {
+    let plain = [0u64, 0, 0, 0]
+    let wild = [0u64, 0, 0, 0]
+    for m in 0..3u64 { for seed in 1..=60u32 {
+        let a = traits(Plan.new(m, seed, 1))
+        let b = traits(Plan.new(m, seed, 2))
+        for i in 0..4u64 { plain[i] += a[i]; wild[i] += b[i] }
+    } }
+    // Of 180 runs: at least one more of every sort in each of them.
+    for i in 0..3u64 { assert wild[i] > plain[i] + 180 }
+    assert plain[3] == 0 && wild[3] == 0
+}
+
+test "strain 3 brings a giant in every third wave but the first, always just one, and no strain before it does" {
+    for m in 0..3u64 { for seed in 1..=25u32 { for strain in 1..=bloodstream.cast.STRAINS {
+        let p = Plan.new(m, seed, strain)
+        for n in 1..=45u64 {
+            let giants: u64 = 0
+            for q in p.wave(n) { if q.giant { giants += q.count; assert !bloodstream.cast.breed(q.kind).boss && q.kind != bloodstream.cast.THIEF } }
+            let due = strain >= 3 && n % 3 == 0 && n >= 6 && !(n > 20 && n % 5 == 0)
+            assert giants == (if due { 1u64 } else { 0u64 })
+        }
+    } } }
+}
+
+test "strain 8 brings a second boss of another kind with every boss, through another door if there is one" {
+    for m in 0..3u64 { for seed in 1..=25u32 {
+        let p = Plan.new(m, seed, 8)
+        for n in [10u64, 20, 25, 30, 35, 40] {
+            let bosses: Vec<u64> = []
+            for q in p.wave(n) { if bloodstream.cast.breed(q.kind).boss { assert q.count == 1; bosses.push(q.kind) } }
+            assert bosses.len() == 2 && bosses[0] != bosses[1]
+            assert (n % 10 == 0 && n >= 20) == (bosses[0] == bloodstream.cast.TUMOUR || bosses[1] == bloodstream.cast.TUMOUR)
+        }
+    } }
+}
+
+test "an iron thief swims along now and then, alone, but not at the start, with a boss, or at the end" {
+    let chances: u64 = 0
+    let came: u64 = 0
+    for m in 0..3u64 { for seed in 1..=60u32 { for strain in [1u64, 5] {
+        let p = Plan.new(m, seed, strain)
+        for n in 1..=40u64 {
+            let thieves: u64 = 0
+            for q in p.wave(n) { if q.kind == bloodstream.cast.THIEF { thieves += q.count; assert !q.giant && !q.slime && !q.medic && !q.dormant } }
+            assert thieves <= 1
+            if n < 3 || n % 10 == 0 || n == 19 || (n > 20 && n % 5 == 0) { assert thieves == 0 } else { chances += 1; came += thieves }
+        }
+    } } }
+    assert came * 100 > chances * 28 && came * 100 < chances * 42
+}
+
+test "by wave 9 all three classes have come, in every strain, and a trait never turns a wave into another class" {
+    for strain in 1..=bloodstream.cast.STRAINS { for m in 0..3u64 { for seed in 1..=120u32 {
+        let p = Plan.new(m, seed * 977u32, strain)
+        let met = [false, false, false]
+        for n in 1..=9u64 { met[class_of(p.waves[n - 1])] = true }
+        assert met[0] && met[1] && met[2]
+    } } }
+}
+
+test "waves grow heavier: the last ones many times the first, a height every fifth, and no end after the last" {
+    for m in 0..3u64 {
+        assert budget(m, 19) > budget(m, 1) * 8.0 && budget(m, 5) > budget(m, 6) && budget(m, 15) > budget(m, 16)
+        for n in 21..80u64 { assert budget(m, n + 5) > budget(m, n) }
+        // What is drawn weighs what it may weigh, give or take the rounding of whole invaders.
+        for seed in 1..=40u32 {
+            let p = Plan.new(m, seed, 1)
+            for n in 4..=19u64 { if n != 10 { let k = threat(p.wave(n)) / budget(m, n); let crowd: u64 = 0; for q in p.wave(n) { crowd += q.count }; assert k < 1.25 && (k > 0.75 || crowd > 190) } }
+        }
+    }
+}
+
+test "far beyond the last wave it is never just one kind of invader for good" {
+    for m in 0..3u64 { for seed in 1..=8u32 {
+        let p = Plan.new(m, seed * 977u32, 1)
+        let plain: u64 = 0
+        for n in 101..=250u64 {
+            let q = p.wave(n)
+            if n % 5 != 0 && q[0].kind == bloodstream.cast.COCCUS && (q.len() == 1 || q.len() == 2 && q[1].kind == bloodstream.cast.THIEF) { plain += 1 }
+        }
+        assert plain < 30
+    } }
+}

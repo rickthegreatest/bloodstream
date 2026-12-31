@@ -1,0 +1,267 @@
+/// A run that was left must come back as it was, and a file that somebody or something has spoiled
+/// must be refused or give a game that can be played: never a crash.
+namespace bloodstream.game
+
+fn alike(a: bloodstream.cast.Stat, b: bloodstream.cast.Stat) -> bool {
+    a.form == b.form && a.range == b.range && a.hurt == b.hurt && a.every == b.every && a.fam == b.fam && a.shots == b.shots && a.splash == b.splash && a.jumps == b.jumps && a.chill == b.chill && a.stun == b.stun && a.push == b.push && a.venom == b.venom && a.mark == b.mark && a.pierce == b.pierce && a.rip == b.rip && a.ramp == b.ramp && a.feast == b.feast && a.cull == b.cull && a.boom == b.boom && a.rate == b.rate && a.aid == b.aid && a.earn == b.earn && a.loot == b.loot && a.bank == b.bank && a.pace == b.pace
+}
+/// Writes a run down and reads it back; it must be the same in everything that matters.
+fn there_and_back(g: Game) {
+    let was = g.numbers()
+    let .Some(h) = Game.from_numbers(was, 0) else { assert false; return }
+    let now = h.numbers()
+    // Only the next free number for a cell or an invader has moved on.
+    assert now.len() == was.len()
+    for i in 0..was.len() { if i != 18 { assert now[i] == was[i] } }
+    assert h.state == REST && h.which == g.which && h.wave == g.wave && h.lives == g.lives && h.full() == g.full() && (h.energy - g.energy).abs() <= 0.051 && h.score == g.score && h.endless == g.endless && h.can_call() == g.offer.is_empty()
+    assert h.learnt == g.learnt && h.took == g.took
+    assert h.known == g.known && h.open == g.open && h.offer == g.offer && h.seen == g.seen && h.resist == g.resist && h.shuffle_price() == g.shuffle_price() && h.clone_next() == g.clone_next()
+    assert h.plan.lean == g.plan.lean && h.plan.boss == g.plan.boss && h.plan.wave(g.wave + 1) == g.plan.wave(g.wave + 1)
+    assert h.guards.len() == g.guards.len() && h.nets.is_empty() == g.nets.is_empty() && h.ready() == g.ready()
+    for i in 0..g.guards.len() {
+        let a = g.guards[i]
+        let b = h.guards[i]
+        // To the last bit: a cell that fits only just must still fit.
+        assert a.x == b.x && a.y == b.y && a.kind == b.kind && a.level == b.level && a.path == b.path && a.ripe == b.ripe && a.quick == b.quick && a.wide == b.wide && a.kills == b.kills && a.rule == b.rule && a.gift == b.gift && a.near == b.near && a.rate == b.rate && h.refund(i) == g.refund(i) && alike(a.stat, b.stat)
+    }
+    // The same cards would come next.
+    let .Some(c) = Game.from_numbers(was, 0) else { assert false; return }
+    c.deal()
+    h.deal()
+    assert c.offer == h.offer
+}
+
+/// A robot plays on, and at every rest the run goes through its numbers; odd things are done to it too.
+fn travels(which: u64, seed: u32, strain: u64, style: u64, last: u64) {
+    let g = Game.begin(bloodstream.run.Plan.new(which, seed, strain), 60)
+    let b = bloodstream.bot.Bot.new(g, style)
+    let wave: u64 = 0
+    let trips: u64 = 0
+    while g.wave < last && g.time < 2400.0 {
+        // This robot cannot lose: how the run is written down is what counts here.
+        g.lives = std.num.max(g.lives, 60)
+        if g.state == REST && g.wave > wave {
+            wave = g.wave
+            there_and_back(g)
+            trips += 1
+            g.energy += 300.0 + g.wave.to_f32() * 60.0
+            if !g.offer.is_empty() {
+                if g.wave % 6 == 0 { let _ = g.shuffle(); there_and_back(g) }
+                let _ = g.learn(g.wave / 2 % 3)
+                there_and_back(g)
+            }
+            if g.guards.len() > 12 { g.sell(g.wave % g.guards.len()); there_and_back(g) }
+            if g.guards.len() > 2 { g.next_rule(g.wave % g.guards.len()) }
+            for i in 0..g.guards.len() { if g.guards[i].kind >= bloodstream.cast.FUSED && g.guards[i].ripe < g.wave / 5 { let _ = g.raise(i, (g.wave + i) % 3) } }
+            there_and_back(g)
+        }
+        if g.state == WON { g.go_endless() }
+        b.play(mut g)
+        if g.state == REST && g.wave > 0 && g.offer.is_empty() { let _ = g.next_wave() }
+        // The moment a wave begins is the moment that is kept.
+        if !g.before.is_empty() { assert Game.from_numbers(g.before, 0) is .Some(_); g.before.clear() }
+        g.step(1.0 / 60.0)
+        g.pings.clear()
+    }
+    // The last wave runs straight into the endless ones, and the one after `last` never rests.
+    assert g.wave == last && trips == last - 2 && g.marks.fused > 4 && g.marks.ripe > 1
+}
+test "a run goes through its numbers unharmed at every rest, in the arm" { travels(0, 21u32, 2, bloodstream.bot.CLEVER, 26) }
+test "a run goes through its numbers unharmed at every rest, in the lungs" { travels(1, 22u32, 7, bloodstream.bot.RANDOM, 24) }
+test "a run goes through its numbers unharmed at every rest, at the heart" { travels(2, 23u32, 8, bloodstream.bot.BANKER, 23) }
+
+test "cells pushed right up against a wall, a node or each other come back too" {
+    let dice = bloodstream.flow.Dice.new(5u32)
+    for m in 0..3u64 { for k in 0..8u64 {
+        let g = Game.crowd(m, 4u32 + k.to_u32(), 0)
+        g.wave = 3
+        for _ in 0..4000u64 {
+            if g.guards.len() >= 18 { break }
+            let x = 30.0 + dice.roll() * 1200.0
+            let y = 70.0 + dice.roll() * 540.0
+            if g.refuse(x, y) is .Some(_) { continue }
+            // From here in any direction, as far as a hand can go to the last hair's breadth.
+            let a = dice.roll() * 6.28318
+            let bad: f32 = 200.0
+            let good: f32 = 0.0
+            while bad - good > 0.0004 { let mid = (bad + good) * 0.5; if g.refuse(x + a.cos() * mid, y + a.sin() * mid) is .None { good = mid } else { bad = mid } }
+            g.energy = 999.0
+            assert g.place(k % 8, x + a.cos() * good, y + a.sin() * good)
+        }
+        assert g.guards.len() >= 18
+        there_and_back(g)
+    } }
+}
+
+/// A small run with a bit of everything in it: grown, fused and ripened cells, cards, and an offer.
+fn sample(offer: bool) -> Game {
+    let g = lab([0, 5, 3])
+    g.due.clear()
+    g.state = REST
+    g.wave = 8
+    assert g.fuse(0, 1) && g.raise(0, 0) && g.raise(0, 1) && g.raise(0, 2)
+    assert g.place(2, 700.0, 460.0) && g.place(6, 210.0, 268.0) && g.place(7, 780.0, 462.0)
+    g.guards[1].kills = 41
+    g.guards[0].done = 123456.0
+    for c in [bloodstream.cast.LEAN, bloodstream.cast.CLONES, bloodstream.cast.BLOOD, bloodstream.cast.REACH, bloodstream.cast.REACH] { g.offer = [c]; assert g.learn(0) }
+    g.took[bloodstream.cast.ROD] = 4
+    g.lost = 4
+    g.energy = 777.7
+    g.heat = 0.6
+    g.score = 43210
+    if offer { g.deal() }
+    g
+}
+
+/// Does everything a player can do, for a moment. Nothing may break and every number stays a number.
+fn exercise(mut g: Game, waves: u64) {
+    for n in 0..waves {
+        if !g.offer.is_empty() { let _ = if n % 3 == 0 { g.shuffle() } else { false }; if !g.learn(n % 3) { let _ = g.leave_cards() } }
+        if !g.offer.is_empty() { let _ = g.leave_cards() }
+        for i in 0..g.guards.len() { let _ = g.raise(i, 1 + n % 2); let _ = g.grow_price(i, 1); g.next_rule(i) }
+        for (i, j) in g.ready() { let _ = g.fuse(i, j); break }
+        let _ = g.place(n % 8, 296.0, 275.0)
+        if g.guards.len() > 3 { g.sell(n % g.guards.len()) }
+        let _ = g.doors(g.wave + 1)
+        for q in g.plan.wave(g.wave + 1) { assert g.health(q, g.wave + 1).is_finite() }
+        let _ = g.next_wave()
+        if g.due.len() > 6 { g.due.truncate(6) }
+        for d in mut g.due { d.at = 0.0 }
+        for _ in 0..25u64 { g.step(1.0 / 60.0) }
+        assert g.energy.is_finite() && g.energy >= 0.0 && g.heat >= 0.0 && g.heat <= HOTTEST && g.bpm < 200.0 && g.lives >= 0
+        for f in g.foes { assert f.x.is_finite() && f.y.is_finite() && f.hp.is_finite() && f.max > 0.0 && f.size.is_finite() }
+        for t in g.guards { assert t.stat.hurt.is_finite() && t.stat.range > 0.0 || t.stat.form == bloodstream.cast.IDLE }
+        if g.state == FIGHT { g.foes.clear(); g.due.clear(); g.step(1.0 / 60.0) }
+        g.pings.clear()
+        let _ = g.numbers()
+    }
+}
+/// 1 when a list was believed, 0 when it was refused.
+fn try_it(all: [i64], waves: u64) -> u64 {
+    let .Some(g) = Game.from_numbers(all, 6) else { return 0 }
+    // Whatever is looked up by its number must exist: the screens do not ask again.
+    for t in g.guards { assert t.kind < bloodstream.cast.KINDS && t.rule < bloodstream.cast.RULES.len() && t.level >= 1 && t.level <= 4 && t.path <= (if t.level == 4 { 4u64 } else { 2u64 }) }
+    for c in g.offer { assert c < bloodstream.cast.CARDS }
+    exercise(mut g, waves)
+    1
+}
+
+test "a list that was cut short is never believed, wherever it was cut" {
+    for offer in [false, true] {
+        let all = sample(offer).numbers()
+        assert Game.from_numbers(all, 0) is .Some(_)
+        for n in 0..all.len() { assert Game.from_numbers(all[..n], 0) is .None }
+        // Nor is one with something behind its end, or missing something in the middle.
+        let more = all.clone()
+        more.push(0)
+        assert Game.from_numbers(more, 0) is .None
+        for at in 30..all.len() {
+            let less: Vec<i64> = []
+            for i in 0..all.len() { if i != at { less.push(all[i]) } }
+            assert Game.from_numbers(less, 0) is .None
+        }
+    }
+}
+
+test "no number that a run can never reach is believed, wherever it stands" {
+    for offer in [false, true] {
+        let all = sample(offer).numbers()
+        for i in 0..all.len() { let was = all[i]; for v in [-1i64, 1000000000001, 9223372036854775807] { all[i] = v; assert Game.from_numbers(all, 0) is .None }; all[i] = was }
+        assert Game.from_numbers(all, 0) is .Some(_)
+    }
+}
+
+test "leaving and coming back again and again wears nothing down" {
+    let g = sample(true)
+    for n in 0..=300u64 {
+        g.heat = (n.to_f32() * 0.01).min(HOTTEST)
+        g.marks.heat = n.to_f32() * 0.0103
+        g.energy = 100.0 + n.to_f32() * 0.37
+        let first = g.numbers()
+        let list = first.clone()
+        for _ in 0..4u64 { let .Some(h) = Game.from_numbers(list, 0) else { assert false; return }; list = h.numbers() }
+        for i in 0..first.len() { if i != 18 { assert list[i] == first[i] } }
+    }
+    // Degrees that fall a hair short of a whole thousandth in the computer are not cut off.
+    for n in [251i64, 506, 1004, 2001, 2047] {
+        g.heat = n.to_f32() / 1000.0
+        g.marks.heat = g.heat
+        let all = g.numbers()
+        assert all[7] == n && all[23] == n
+    }
+}
+
+const ODD: [i64; 22] = [-1, 0, 1, 2, 3, 4, 5, 8, 9, 23, 34, 61, 100, 300, 301, 9999, 65536, 2147483647, 4294967295, 4294967296, 1000000000001, 9223372036854775807]
+/// Every number of the list in turn becomes every odd one, `part` of `parts` in each test.
+fn one_wrong(part: u64, parts: u64) {
+    let believed: u64 = 0
+    let tried: u64 = 0
+    for offer in [false, true] {
+        let all = sample(offer).numbers()
+        for i in 0..all.len() {
+            if i % parts != part { continue }
+            let was = all[i]
+            for v in ODD { all[i] = v; tried += 1; believed += try_it(all, 1) }
+            for v in [was - 1, was + 1, was * 2, -was] { all[i] = v; tried += 1; believed += try_it(all, 1) }
+            all[i] = was
+        }
+    }
+    assert tried > 1000 && believed > tried / 20 && believed < tried * 9 / 10
+}
+test "one wrong number is refused or harmless, one" { one_wrong(0, 4) }
+test "one wrong number is refused or harmless, two" { one_wrong(1, 4) }
+test "one wrong number is refused or harmless, three" { one_wrong(2, 4) }
+test "one wrong number is refused or harmless, four" { one_wrong(3, 4) }
+
+/// Changes a few numbers at random: other values, two that swap places, small slips.
+fn spoil(mut dice: bloodstream.flow.Dice, mut all: Vec<i64>) {
+    for _ in 0..1 + (dice.roll() * 5.0).to_u64() {
+        let i = std.num.min((dice.roll() * all.len().to_f32()).to_u64(), all.len() - 1)
+        let j = std.num.min((dice.roll() * all.len().to_f32()).to_u64(), all.len() - 1)
+        let what = dice.roll()
+        if what < 0.25 { all[i] = ODD[std.num.min((dice.roll() * 22.0).to_u64(), 21)] }
+        else if what < 0.5 { let v = all[i]; all[i] = all[j]; all[j] = v }
+        else if what < 0.75 { all[i] = std.num.min(all[i], 9000000000000000000) + (dice.roll() * 7.0).to_i64() - 3 }
+        else { all[i] = (dice.roll() * 1000.0).to_i64() }
+    }
+}
+fn spoiled(seed: u32) {
+    let dice = bloodstream.flow.Dice.new(seed)
+    let believed: u64 = 0
+    for n in 0..4000u64 {
+        let all = sample(n % 2 == 0).numbers()
+        spoil(mut dice, mut all)
+        believed += try_it(all, if n % 10 == 0 { 4 } else { 1 })
+    }
+    assert believed > 160 && believed < 3700
+}
+test "thousands of spoiled lists are refused or can be played, one" { spoiled(101u32) }
+test "thousands of spoiled lists are refused or can be played, two" { spoiled(202u32) }
+test "thousands of spoiled lists are refused or can be played, three" { spoiled(303u32) }
+
+test "any other list of numbers is refused at once" {
+    let dice = bloodstream.flow.Dice.new(77u32)
+    assert Game.from_numbers([], 0) is .None && Game.from_numbers([1], 0) is .None
+    for n in 0..3000u64 {
+        let all: Vec<i64> = []
+        for _ in 0..n % 400 { all.push((dice.roll() * (if n % 3 == 0 { 3.0f32 } else if n % 3 == 1 { 400.0 } else { 2.0e9 })).to_i64()) }
+        if all.len() > 0 && n % 2 == 0 { all[0] = 1 }
+        assert Game.from_numbers(all, 0) is .None
+    }
+}
+
+test "a run far beyond what anyone will reach is still made of real numbers" {
+    let g = sample(false)
+    g.endless = true
+    for n in [21u64, 60, 120, 299, 300] {
+        g.wave = n
+        let .Some(h) = Game.from_numbers(g.numbers(), 6) else { assert false; return }
+        exercise(mut h, 2)
+    }
+    g.wave = 301
+    assert Game.from_numbers(g.numbers(), 0) is .None
+    // Past the last wave a run is either over or without end.
+    g.wave = 20
+    g.endless = false
+    assert Game.from_numbers(g.numbers(), 0) is .None
+}

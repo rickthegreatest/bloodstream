@@ -1,0 +1,165 @@
+namespace bloodstream.app
+
+/// Lets a run go by without a single cell, until the heart stops.
+fn fall(which: u64, seed: u32) -> App {
+    let a = App.new()
+    a.mode = PLAY
+    a.g = bloodstream.game.Game.begin(bloodstream.run.Plan.new(which, seed, 1), 20)
+    let n: u64 = 0
+    while a.g.state != bloodstream.game.LOST && n < 60 * 600 {
+        if a.g.can_call() { let _ = a.g.next_wave() }
+        a.g.offer.clear()
+        a.g.step(1.0 / 60.0)
+        a.g.pings.clear()
+        n += 1
+    }
+    a
+}
+
+test "a defeat tells which invaders took the lives" {
+    for which in 0..3u64 {
+        let a = fall(which, 5u32 + which.to_u32())
+        assert a.g.state == bloodstream.game.LOST
+        let sum: i32 = 0
+        for n in a.g.took { assert n >= 0; sum += n }
+        assert sum == a.g.lost
+        assert sum == bloodstream.game.LIVES
+        assert a.g.took[bloodstream.cast.THIEF] == 0 && a.g.took[bloodstream.cast.EGG] == 0
+        // And it can be drawn.
+        a.mode = END
+        a.end_age = 3.0
+        let k = bloodstream.ink.Canvas.new(640, 360)
+        a.draw(mut k)
+        assert k.cmds.len() > 100
+    }
+}
+
+test "after a wave with leaks the worst invader of that wave is named" {
+    let a = App.new()
+    a.mode = PLAY
+    a.g = bloodstream.game.Game.begin(bloodstream.run.Plan.new(0, 9u32, 1), 20)
+    assert a.g.next_wave()
+    let first = a.g.plan.wave(1)[0].kind
+    while a.g.state == bloodstream.game.FIGHT { a.g.step(1.0 / 60.0); a.g.pings.clear() }
+    assert a.g.tally.leaks > 0 && a.g.tally.wave == 1
+    assert a.g.tally.by == first
+    for n in a.g.taking { assert n == 0 }
+}
+
+test "what a card says about the waves to come is true" {
+    for seed in 1..40u32 {
+        let a = App.new()
+        a.g = bloodstream.game.Game.begin(bloodstream.run.Plan.new((seed % 3u32).to_u64(), seed, 1), 20)
+        a.g.wave = (seed % 10u32).to_u64() * 2
+        for c in 0..3u64 {
+            let n: u64 = 0
+            for w in a.g.wave + 1..=bloodstream.cast.WAVES {
+                let has = false
+                for q in a.g.plan.wave(w) { if bloodstream.cast.breed(q.kind).class == c && q.kind != bloodstream.cast.THIEF { has = true } }
+                if has { n += 1 }
+            }
+            assert a.foot(c) == "IN $n OF THE ${bloodstream.cast.WAVES - a.g.wave} WAVES TO COME"
+        }
+        // Without an end there are always ten more.
+        a.g.endless = true
+        a.g.wave = 34
+        assert a.foot(0).contains("OF THE 10 WAVES TO COME")
+    }
+}
+
+test "every card, every page and every panel can be drawn" {
+    let k = bloodstream.ink.Canvas.new(640, 360)
+    let a = App.new()
+    a.mode = PLAY
+    a.g = bloodstream.game.Game.begin(bloodstream.run.Plan.new(1, 3u32, 8), 20)
+    for c in 0..bloodstream.cast.CARDS { a.g.offer = [c, (c + 1) % bloodstream.cast.CARDS, (c + 2) % bloodstream.cast.CARDS]; a.card_age = 1.0; a.draw(mut k) }
+    a.g.offer.clear()
+    for c in 0..bloodstream.cast.CARDS { a.g.known[c] = 1 }
+    a.draw(mut k)
+    for w in 0..40u64 { a.g.wave = w; a.g.endless = w > 20; a.warm[13] = 1.0; a.warm[ASIDE] = 1.0; a.warm[ASIDE + 1] = 1.0; a.draw(mut k) }
+    for f in 0..bloodstream.cast.FEATS { a.fresh = [f]; a.toast = 4.0; a.draw(mut k) }
+    a.mode = BOOK
+    for p in 0..PAGES { a.page = p; a.draw(mut k) }
+    a.mode = TITLE
+    a.draw(mut k)
+    a.mode = END
+    for f in 0..bloodstream.cast.FEATS { a.fresh = [f]; a.opened = 2 + f % 7; a.draw(mut k) }
+    a.mode = PAUSE
+    a.draw(mut k)
+    assert k.cmds.len() > 100
+}
+
+test "before every boss the screen shows who comes, and what it takes when it gets through" {
+    for seed in 1..30u32 { for strain in [1u64, 8] {
+        let a = App.new()
+        a.g = bloodstream.game.Game.begin(bloodstream.run.Plan.new((seed % 3u32).to_u64(), seed, strain), 20)
+        for wave in 0..34u64 {
+            a.g.wave = wave
+            let bosses: Vec<u64> = []
+            for q in a.g.plan.wave(wave + 1) { if bloodstream.cast.breed(q.kind).boss { bosses.push(q.kind) } }
+            let told = a.omen()
+            assert (told is .Some(_)) == !bosses.is_empty()
+            if told is .Some(w) {
+                assert w.boss == bosses[0] && (w.other < bloodstream.cast.FOES) == (bosses.len() > 1)
+                if bosses.len() > 1 { assert w.other == bosses[bosses.len() - 1] }
+                assert w.lives == bloodstream.cast.breed(w.boss).bite
+                // In a high fever, or in a storm, it costs twice as much, and then it says so.
+                a.g.warm = bloodstream.game.HARMFUL
+                let .Some(hot) = a.omen() else { assert false; continue }
+                assert hot.lives == w.lives * 2
+                a.g.warm = 0.0
+            }
+        }
+    } }
+}
+
+test "a sum of two cells shows all that can still come of them: four, two, or one" {
+    for a in 0..bloodstream.cast.FIGHTERS { for b in 0..bloodstream.cast.FIGHTERS { if a != b { for p in 0..=2u64 { for q in 0..=2u64 {
+        let all = outcomes((a, 3, p), (b, 3, q))
+        assert all.len() == (if p == 0 { 2u64 } else { 1u64 }) * (if q == 0 { 2u64 } else { 1u64 })
+        for i in 0..all.len() {
+            for j in 0..i { assert all[i] != all[j] }
+            let (m, n) = bloodstream.cast.roots(all[i])
+            let (of_a, of_b) = if a < b { (m, n) } else { (n, m) }
+            assert (p == 0 || of_a == p) && (q == 0 || of_b == q)
+        }
+    } } } } }
+}
+
+test "every one of the sixty has its own sheet and its own place in the book" {
+    let k = bloodstream.ink.Canvas.new(640, 360)
+    let a = App.new()
+    a.mode = PLAY
+    a.veil = 0.0
+    a.g = bloodstream.game.Game.begin(bloodstream.run.Plan.new(0, 9u32, 1), 0)
+    a.g.energy = 9000.0
+    assert a.g.place(0, 230.0, 230.0)
+    a.chosen = a.g.guards[0].id
+    a.g.guards[0].level = 4
+    for m in 0..bloodstream.cast.MAKES {
+        a.g.guards[0].kind = bloodstream.cast.FUSED + m / 4
+        a.g.guards[0].path = 1 + m % 4
+        a.g.retune()
+        a.mode = PLAY
+        a.draw(mut k)
+        assert k.cmds.len() > 100
+        let b = berth_of(m / 4, m % 4)
+        assert b.x > 0.0 && b.x + b.w < 1280.0 && b.y > 0.0 && b.y + b.h < 660.0
+        for o in 0..m { let c = berth_of(o / 4, o % 4); assert b.x >= c.x + c.w - 0.01 || c.x >= b.x + b.w - 0.01 || b.y >= c.y + c.h || c.y >= b.y + b.h }
+        a.mode = BOOK
+        a.page = 1
+        a.x = b.x + 40.0
+        a.y = b.y + 30.0
+        a.body.made = 1 << m
+        a.draw(mut k)
+        assert a.made_all() == 1
+    }
+}
+
+test "the two cells drawn beside a shape are the ones that beat it" {
+    for class in 0..3u64 {
+        let n: u64 = 0
+        for i in 0..bloodstream.cast.FIGHTERS { if bloodstream.cast.family(i).0 == class { n += 1; assert bloodstream.cast.edge(bloodstream.cast.family(i), class) == 1.5 } else { assert bloodstream.cast.edge(bloodstream.cast.family(i), class) <= 1.0 } }
+        assert n == 2
+    }
+}

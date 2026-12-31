@@ -1,38 +1,121 @@
-/// Remembers the hearts won on each map, in one small text file.
+/// What stays between games: one small text file for the body, one for the run that was left.
 namespace bloodstream.saves
+
+/// The most hearts won with every strain of every map (map by map); furthest wave, strain reached and
+/// best score of each map; feats and bosses beaten as bits; the last day today's infection was played
+/// with its score; the hints already understood, as bits; and which of the sixty fused cells were ever
+/// made, as bits too.
+pub struct Body {
+    hearts: Vec<u64>, far: Vec<u64>, strain: Vec<u64>, score: Vec<u64>,
+    feats: u64 = 0, bosses: u64 = 0, day: u64 = 0, day_score: u64 = 0, hint: u64 = 0, made: u64 = 0,
+}
+pub fn Body.new() -> Body { Body { hearts: Vec.filled<u64>(3 * bloodstream.cast.STRAINS, 0), far: Vec.filled<u64>(3, 0), strain: Vec.filled<u64>(3, 1), score: Vec.filled<u64>(3, 0) } }
 
 fn folder() -> Option<str> needs { std.sys.Env } {
     let .Some(home) = std.sys.Env.var("HOME") else { return .None }
     .Some("$home/Library/Application Support/Bloodstream")
 }
-/// Hearts per map and the furthest wave per map.
-pub fn load() -> (Vec<u64>, Vec<u64>) needs { std.sys.Env, std.sys.Fs } {
-    let .Some(dir) = folder() else { return (Vec.filled<u64>(3, 0), Vec.filled<u64>(3, 0)) }
-    load_from(dir)
-}
-fn load_from(dir: str) -> (Vec<u64>, Vec<u64>) needs { std.sys.Fs } {
-    let best = Vec.filled<u64>(3, 0)
-    let far = Vec.filled<u64>(3, 0)
-    let bytes = try { std.sys.Fs.read("$dir/hearts.txt")? } catch { std.sys.IoError { .. } => return (best, far) }
-    for i in 0..std.num.min(bytes.len(), 3) { if bytes[i] >= 48u8 && bytes[i] <= 51u8 { best[i] = (bytes[i] - 48u8).to_u64() } }
-    // Then up to four digits for each map, separated by spaces.
-    let slot: u64 = 0
-    for i in 3..bytes.len() {
-        let b = bytes[i]
-        if b == 32u8 { slot += 1 }
-        else if b >= 48u8 && b <= 57u8 && slot >= 1 && slot <= 3 { far[slot - 1] = std.num.min(far[slot - 1] * 10 + (b - 48u8).to_u64(), 9999) }
+/// The numbers in a file. Nothing when there is no such file.
+fn numbers(path: str) -> Vec<i64> needs { std.sys.Fs } { parse(try { std.sys.Fs.read(path)? } catch { std.sys.IoError { .. } => return [] }) }
+/// Reads every whole number in a text, whatever else is in it.
+pub fn parse(bytes: [u8]) -> Vec<i64> {
+    let out: Vec<i64> = []
+    let v: i64 = 0
+    let some = false
+    let minus = false
+    for i in 0..=std.num.min(bytes.len(), 60000) {
+        let b: u8 = if i < bytes.len() { bytes[i] } else { 32u8 }
+        if b >= 48u8 && b <= 57u8 { some = true; if v < 100_000_000_000_000 { v = v * 10 + (b - 48u8).to_i64() }; continue }
+        if some { out.push(if minus { -v } else { v }) }
+        some = false
+        v = 0
+        minus = b == 45u8
     }
-    (best, far)
+    out
 }
-pub fn keep(best: [u64], far: [u64]) needs { std.sys.Env, std.sys.Fs } {
-    let .Some(dir) = folder() else { return }
-    keep_in(dir, best, far)
-}
-fn keep_in(dir: str, best: [u64], far: [u64]) needs { std.sys.Fs } {
-    try { std.sys.Fs.create_dir(dir)? } catch { std.sys.IoError { .. } => {} }
-    let line = "${best[0]}${best[1]}${best[2]} ${far[0]} ${far[1]} ${far[2]}"
-    let text: Vec<u8> = []
-    copy(mut text, line)
-    try { std.sys.Fs.write("$dir/hearts.txt", text)? } catch { std.sys.IoError { .. } => {} }
+pub fn text(all: [i64]) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..all.len() { copy(mut out, "${all[i]}"); out.push(if i % 16 == 15 { 10u8 } else { 32u8 }) }
+    out.push(10u8)
+    out
 }
 fn copy(mut out: Vec<u8>, s: [u8]) { for b in s { out.push(b) } }
+fn store(dir: str, name: str, all: [i64]) needs { std.sys.Fs } {
+    try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { .. } => {} }
+    // In one move, so that a crash halfway never leaves half a file.
+    try { std.sys.Fs.write_atomic("$dir/$name", text(all))? } catch { std.sys.IoError { .. } => {} }
+}
+
+pub fn load() -> Body needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return Body.new() }
+    load_from(dir)
+}
+const HALF: u64 = 0x4000_0000
+fn limit(v: i64, low: u64, top: u64) -> u64 { std.num.clamp(std.num.max(v, 0).to_u64(), low, top) }
+/// The body that `Body.numbers` wrote down; nothing when these are other numbers.
+pub fn Body.from(q: [i64]) -> Option<Body> {
+    if q.len() < 39 || q[0] != 1 { return .None }
+    let b = Body.new()
+    for i in 0..24u64 { b.hearts[i] = limit(q[1 + i], 0, 3) }
+    for i in 0..3u64 {
+        b.far[i] = limit(q[25 + i], 0, 9999)
+        b.strain[i] = limit(q[28 + i], 1, bloodstream.cast.STRAINS)
+        b.score[i] = limit(q[31 + i], 0, 9_999_999_999)
+    }
+    b.feats = limit(q[34], 0, 4095)
+    b.bosses = limit(q[35], 0, 7)
+    b.day = limit(q[36], 0, 99_999_999)
+    b.day_score = limit(q[37], 0, 9_999_999_999)
+    b.hint = limit(q[38], 0, 1023)
+    // Written down in two halves, since the numbers in these files have no room for sixty bits.
+    if q.len() > 40 { b.made = limit(q[39], 0, HALF - 1) + limit(q[40], 0, HALF - 1) * HALF }
+    .Some(b)
+}
+fn load_from(dir: str) -> Body needs { std.sys.Fs } {
+    if Body.from(numbers("$dir/body.txt")) is .Some(b) { return b }
+    let b = Body.new()
+    // Up to version 1.0 there were only hearts, as three digits in a row, and furthest waves.
+    let old = numbers("$dir/hearts.txt")
+    if old.len() >= 4 {
+        let h = limit(old[0], 0, 999)
+        for i in 0..3u64 {
+            let won = std.num.min(h / [100u64, 10, 1][i] % 10, 3)
+            b.hearts[i * bloodstream.cast.STRAINS] = won
+            b.far[i] = limit(old[1 + i], 0, 9999)
+            if won > 0 { b.strain[i] = if won == 3 { 3 } else { 2 }; b.feats += 1 << i }
+        }
+        // Whoever has played before needs only the hints about what is new.
+        b.hint = 0b01_0001_1111
+    }
+    b
+}
+pub fn keep(b: Body) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return }
+    keep_in(dir, b)
+}
+fn keep_in(dir: str, b: Body) needs { std.sys.Fs } { store(dir, "body.txt", b.numbers()) }
+pub fn Body.numbers(b: Body) -> Vec<i64> {
+    let q: Vec<i64> = [1]
+    for v in b.hearts { q.push(v.to_i64()) }
+    for v in b.far { q.push(v.to_i64()) }
+    for v in b.strain { q.push(v.to_i64()) }
+    for v in b.score { q.push(v.to_i64()) }
+    for v in [b.feats, b.bosses, b.day, b.day_score, b.hint, b.made % HALF, b.made / HALF] { q.push(v.to_i64()) }
+    q
+}
+
+/// The run that was left, as the numbers `Game.numbers` made of it; empty when there is none.
+pub fn load_run() -> Vec<i64> needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return [] }
+    numbers("$dir/run.txt")
+}
+pub fn keep_run(all: [i64]) needs { std.sys.Env, std.sys.Fs } {
+    let .Some(dir) = folder() else { return }
+    if all.is_empty() { try { std.sys.Fs.remove("$dir/run.txt")? } catch { std.sys.IoError { .. } => {} } } else { store(dir, "run.txt", all) }
+}
+
+/// Today as one number, like 20261231, the same for everyone on earth.
+pub fn today() -> u64 needs { std.sys.Clock } {
+    let d = std.time.civil_from_days(std.num.clamp(std.sys.Clock.wall().ns / 86_400_000_000_000, 0, 100_000))
+    d.year.to_u64() * 10000 + d.month.to_u64() * 100 + d.day.to_u64()
+}

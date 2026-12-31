@@ -644,7 +644,7 @@ pub fn Forge.cast(g: Forge, base: [f32], wide: u64, p: Pose) -> Art needs { std.
 /// How far each movement has got, all 0 to 1: the pull of the valves towards the tip on the right
 /// side, the same on the left together with the squeeze of the walls, the wringing, the squeeze of
 /// the atria (below 0 while they are bulging with blood), and the arteries taking the push. `at` is the place in the beat, 0 to 50.
-@derive(Copy) pub struct Pose { pull: f32 = 0.0, squeeze: f32 = 0.0, wring: f32 = 0.0, atria: f32 = 0.0, swell: f32 = 0.0, at: f32 = 0.0 }
+@derive(Copy) @repr(C) pub struct Pose { pull: f32 = 0.0, squeeze: f32 = 0.0, wring: f32 = 0.0, atria: f32 = 0.0, swell: f32 = 0.0, at: f32 = 0.0 }
 @inline pub fn Pose.less(p: Pose, q: Pose) -> Pose { Pose { pull: p.pull - q.pull, squeeze: p.squeeze - q.squeeze, wring: p.wring - q.wring, atria: p.atria - q.atria, swell: p.swell - q.swell, at: 0.0 } }
 
 /// How long the ventricles squeeze, as a part of the beat: 270 ms at 75 beats a minute, and 1.7 ms

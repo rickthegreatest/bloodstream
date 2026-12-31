@@ -21,21 +21,21 @@ test "balance only platelet" { provide { std.sys.SystemStdio } { for m in 0..2u6
 test "balance only b cell" { provide { std.sys.SystemStdio } { for m in 0..2u64 { report(m, 13, "only b cell", 2u32) } } }
 test "balance only mast cell" { provide { std.sys.SystemStdio } { for m in 0..2u64 { report(m, 14, "only mast cell", 2u32) } } }
 test "balance only killer t" { provide { std.sys.SystemStdio } { for m in 0..2u64 { report(m, 15, "only killer t", 2u32) } } }
-test "balance fused 8" { provide { std.sys.SystemStdio } { report(1, 108, "fused ${bloodstream.cast.cell_name(8)}", 2u32); report(2, 108, "fused ${bloodstream.cast.cell_name(8)}", 1u32) } }
-test "balance fused 9" { provide { std.sys.SystemStdio } { report(1, 109, "fused ${bloodstream.cast.cell_name(9)}", 2u32); report(2, 109, "fused ${bloodstream.cast.cell_name(9)}", 1u32) } }
-test "balance fused 10" { provide { std.sys.SystemStdio } { report(1, 110, "fused ${bloodstream.cast.cell_name(10)}", 2u32); report(2, 110, "fused ${bloodstream.cast.cell_name(10)}", 1u32) } }
-test "balance fused 11" { provide { std.sys.SystemStdio } { report(1, 111, "fused ${bloodstream.cast.cell_name(11)}", 2u32); report(2, 111, "fused ${bloodstream.cast.cell_name(11)}", 1u32) } }
-test "balance fused 12" { provide { std.sys.SystemStdio } { report(1, 112, "fused ${bloodstream.cast.cell_name(12)}", 2u32); report(2, 112, "fused ${bloodstream.cast.cell_name(12)}", 1u32) } }
-test "balance fused 13" { provide { std.sys.SystemStdio } { report(1, 113, "fused ${bloodstream.cast.cell_name(13)}", 2u32); report(2, 113, "fused ${bloodstream.cast.cell_name(13)}", 1u32) } }
-test "balance fused 14" { provide { std.sys.SystemStdio } { report(1, 114, "fused ${bloodstream.cast.cell_name(14)}", 2u32); report(2, 114, "fused ${bloodstream.cast.cell_name(14)}", 1u32) } }
-test "balance fused 15" { provide { std.sys.SystemStdio } { report(1, 115, "fused ${bloodstream.cast.cell_name(15)}", 2u32); report(2, 115, "fused ${bloodstream.cast.cell_name(15)}", 1u32) } }
-test "balance fused 16" { provide { std.sys.SystemStdio } { report(1, 116, "fused ${bloodstream.cast.cell_name(16)}", 2u32); report(2, 116, "fused ${bloodstream.cast.cell_name(16)}", 1u32) } }
-test "balance fused 17" { provide { std.sys.SystemStdio } { report(1, 117, "fused ${bloodstream.cast.cell_name(17)}", 2u32); report(2, 117, "fused ${bloodstream.cast.cell_name(17)}", 1u32) } }
-test "balance fused 18" { provide { std.sys.SystemStdio } { report(1, 118, "fused ${bloodstream.cast.cell_name(18)}", 2u32); report(2, 118, "fused ${bloodstream.cast.cell_name(18)}", 1u32) } }
-test "balance fused 19" { provide { std.sys.SystemStdio } { report(1, 119, "fused ${bloodstream.cast.cell_name(19)}", 2u32); report(2, 119, "fused ${bloodstream.cast.cell_name(19)}", 1u32) } }
-test "balance fused 20" { provide { std.sys.SystemStdio } { report(1, 120, "fused ${bloodstream.cast.cell_name(20)}", 2u32); report(2, 120, "fused ${bloodstream.cast.cell_name(20)}", 1u32) } }
-test "balance fused 21" { provide { std.sys.SystemStdio } { report(1, 121, "fused ${bloodstream.cast.cell_name(21)}", 2u32); report(2, 121, "fused ${bloodstream.cast.cell_name(21)}", 1u32) } }
-test "balance fused 22" { provide { std.sys.SystemStdio } { report(1, 122, "fused ${bloodstream.cast.cell_name(22)}", 2u32); report(2, 122, "fused ${bloodstream.cast.cell_name(22)}", 1u32) } }
+test "balance fused 8" { provide { std.sys.SystemStdio } { report(1, 108, "fused ${bloodstream.cast.cell_name(8, 1)}", 2u32); report(2, 108, "fused ${bloodstream.cast.cell_name(8, 1)}", 1u32) } }
+test "balance fused 9" { provide { std.sys.SystemStdio } { report(1, 109, "fused ${bloodstream.cast.cell_name(9, 1)}", 2u32); report(2, 109, "fused ${bloodstream.cast.cell_name(9, 1)}", 1u32) } }
+test "balance fused 10" { provide { std.sys.SystemStdio } { report(1, 110, "fused ${bloodstream.cast.cell_name(10, 1)}", 2u32); report(2, 110, "fused ${bloodstream.cast.cell_name(10, 1)}", 1u32) } }
+test "balance fused 11" { provide { std.sys.SystemStdio } { report(1, 111, "fused ${bloodstream.cast.cell_name(11, 1)}", 2u32); report(2, 111, "fused ${bloodstream.cast.cell_name(11, 1)}", 1u32) } }
+test "balance fused 12" { provide { std.sys.SystemStdio } { report(1, 112, "fused ${bloodstream.cast.cell_name(12, 1)}", 2u32); report(2, 112, "fused ${bloodstream.cast.cell_name(12, 1)}", 1u32) } }
+test "balance fused 13" { provide { std.sys.SystemStdio } { report(1, 113, "fused ${bloodstream.cast.cell_name(13, 1)}", 2u32); report(2, 113, "fused ${bloodstream.cast.cell_name(13, 1)}", 1u32) } }
+test "balance fused 14" { provide { std.sys.SystemStdio } { report(1, 114, "fused ${bloodstream.cast.cell_name(14, 1)}", 2u32); report(2, 114, "fused ${bloodstream.cast.cell_name(14, 1)}", 1u32) } }
+test "balance fused 15" { provide { std.sys.SystemStdio } { report(1, 115, "fused ${bloodstream.cast.cell_name(15, 1)}", 2u32); report(2, 115, "fused ${bloodstream.cast.cell_name(15, 1)}", 1u32) } }
+test "balance fused 16" { provide { std.sys.SystemStdio } { report(1, 116, "fused ${bloodstream.cast.cell_name(16, 1)}", 2u32); report(2, 116, "fused ${bloodstream.cast.cell_name(16, 1)}", 1u32) } }
+test "balance fused 17" { provide { std.sys.SystemStdio } { report(1, 117, "fused ${bloodstream.cast.cell_name(17, 1)}", 2u32); report(2, 117, "fused ${bloodstream.cast.cell_name(17, 1)}", 1u32) } }
+test "balance fused 18" { provide { std.sys.SystemStdio } { report(1, 118, "fused ${bloodstream.cast.cell_name(18, 1)}", 2u32); report(2, 118, "fused ${bloodstream.cast.cell_name(18, 1)}", 1u32) } }
+test "balance fused 19" { provide { std.sys.SystemStdio } { report(1, 119, "fused ${bloodstream.cast.cell_name(19, 1)}", 2u32); report(2, 119, "fused ${bloodstream.cast.cell_name(19, 1)}", 1u32) } }
+test "balance fused 20" { provide { std.sys.SystemStdio } { report(1, 120, "fused ${bloodstream.cast.cell_name(20, 1)}", 2u32); report(2, 120, "fused ${bloodstream.cast.cell_name(20, 1)}", 1u32) } }
+test "balance fused 21" { provide { std.sys.SystemStdio } { report(1, 121, "fused ${bloodstream.cast.cell_name(21, 1)}", 2u32); report(2, 121, "fused ${bloodstream.cast.cell_name(21, 1)}", 1u32) } }
+test "balance fused 22" { provide { std.sys.SystemStdio } { report(1, 122, "fused ${bloodstream.cast.cell_name(22, 1)}", 2u32); report(2, 122, "fused ${bloodstream.cast.cell_name(22, 1)}", 1u32) } }
 
 /// Raw strength: `n` free cells of one sort hold the lungs from wave 6 on, with no money at all.
 fn bench(kind: u64, path: u64, n: u64) needs { std.sys.Stdio } {
@@ -64,7 +64,7 @@ fn bench(kind: u64, path: u64, n: u64) needs { std.sys.Stdio } {
         }
         total += g.wave.to_f32() + 1.0 - (g.foes.len() + g.due.len()).to_f32() * 0.01
     }
-    let label = if kind < bloodstream.cast.FUSED { "${bloodstream.cast.cell_name(kind)} ${bloodstream.cast.path_name(kind, path)}" } else { bloodstream.cast.cell_name(kind).clone() }
+    let label = if kind < bloodstream.cast.FUSED { "${bloodstream.cast.cell_name(kind, 0)} ${bloodstream.cast.path_name(kind, path)}" } else { bloodstream.cast.cell_name(kind, path).clone() }
     std.sys.Stdio.eprintln("bench ${(total * 5.0).round() / 10.0} $label x$n")
 }
 test "bench fused 8" { provide { std.sys.SystemStdio } { bench(8, 0, 4) } }

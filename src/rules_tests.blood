@@ -1,0 +1,1273 @@
+/// The rules that make every run another one: fever, lymph nodes, thieves, giants, bosses, strains and
+/// cards. Each test holds the game to what its own words on the screen promise.
+namespace bloodstream.game
+
+/// A body in the middle of a wave that never ends by itself, with no invader in it and no node near.
+fn calm(which: u64, strain: u64) -> Game {
+    let g = Game.begin(bloodstream.run.Plan.new(which, 4u32, strain), 10)
+    g.plan.lymph.clear()
+    g.energy = 0.0
+    g.state = FIGHT
+    g.wave = 1
+    g.due.push(Due { at: 1.0e9, kind: 0, door: 0, group: 0u32, link: 0, slime: false, medic: false, dormant: false, giant: false })
+    g
+}
+/// `lab` without its node, so that nothing but the cells themselves counts.
+fn bench_of(kinds: [u64]) -> Game { let g = lab(kinds); g.plan.lymph.clear(); g.retune(); g }
+fn near(a: f32, b: f32) -> bool { (a - b).abs() <= (b.abs() * 0.0005).max(0.002) }
+/// Runs until just after the next sixteenth note that `n` divides.
+fn until(mut g: Game, n: u64) { let k = g.sixteenth; while g.sixteenth == k || g.sixteenth % n != 0 { g.step(1.0 / 60.0); g.pings.clear() } }
+fn count(g: Game, kind: u64) -> u64 { let n: u64 = 0; for f in g.foes { if f.kind == kind { n += 1 } }; n }
+/// The first invader of this kind; there must be one.
+fn who(g: Game, kind: u64) -> u64 { for i in 0..g.foes.len() { if g.foes[i].kind == kind { return i } }; assert false; 0 }
+/// Lets one invader die on the spot and clears everything away.
+fn slay(mut g: Game, i: u64) { g.foes[i].hp = 0.0; g.sweep(0.0); g.coins.clear() }
+/// What one blow of 100 by cell `from` (0: nobody) takes from a fresh invader that has `f` done to it.
+fn blow(mut g: Game, kind: u64, s: bloodstream.cast.Stat, from: u32, mark: f32, slow: f32) -> f32 {
+    let i = tank(mut g, kind, 240.0, 1.0e6)
+    g.foes[i].mark = mark
+    g.foes[i].slow = slow
+    let _ = g.hit(i, 100.0, s, from)
+    let lost = 1.0e6 - g.foes[i].hp
+    let last = g.foes.len() - 1
+    g.foes.truncate(last)
+    lost
+}
+/// The vessel that leads out to the heart, and its length.
+fn gate_of(g: Game) -> (u64, f32) { for e in 0..g.map.edges.len() { if g.map.edges[e].a < 0 && !g.map.edges[e].calm { return (e, g.map.edges[e].len) } }; (0, 0.0) }
+/// Ends the wave that is going on at once, as if nothing were left of it.
+fn finish(mut g: Game) { g.due.clear(); g.foes.clear(); g.state = FIGHT; g.unpaid = true; g.step(1.0 / 60.0) }
+
+// ---- fever -----------------------------------------------------------------------------------------
+
+test "every degree of fever is seven more heartbeats a minute, and cells keep up with it" {
+    let g = calm(0, 1)
+    g.step(1.0 / 60.0)
+    let cool = g.bpm
+    for d in 1..=3u64 {
+        g.heat = d.to_f32()
+        g.warm = d.to_f32()
+        g.step(1.0 / 60.0)
+        assert near(g.bpm - cool, 7.0 * d.to_f32())
+    }
+    // The body follows within seconds, not at once.
+    g.heat = 2.0
+    g.warm = 0.0
+    g.step(1.0 / 60.0)
+    assert g.warm > 0.0 && g.warm < 0.1
+    wait(mut g, 3.0)
+    assert g.warm > 1.6 && g.warm < 2.0
+    // A quarter more beats is a quarter more shots.
+    let done = [0.0f32, 0.0]
+    for way in 0..2u64 {
+        let h = bench_of([0])
+        let i = tank(mut h, bloodstream.cast.MALARIA, 235.0, 1.0e6)
+        h.foes[i].frozen = 9999.0
+        for _ in 0..60 * 40u64 { h.heat = if way == 1 { HOTTEST } else { 0.0 }; h.step(1.0 / 60.0); h.pings.clear() }
+        done[way] = h.guards[0].done
+    }
+    assert done[1] / done[0] > 1.19 && done[1] / done[0] < 1.31
+}
+
+test "a fever goes down by itself, but not while cards are on offer" {
+    let g = calm(0, 1)
+    g.heat = HOTTEST
+    g.warm = HOTTEST
+    g.offer = [0, 1, 2]
+    for _ in 0..300u64 { g.step(1.0 / 60.0) }
+    assert g.heat == HOTTEST && g.warm == HOTTEST
+    g.offer.clear()
+    let steps: u64 = 0
+    let half: u64 = 0
+    while g.heat > 0.0 && steps < 60 * 300 {
+        let was = g.heat
+        g.step(1.0 / 60.0)
+        g.pings.clear()
+        assert g.heat < was
+        steps += 1
+        if g.heat > HOTTEST * 0.5 { half = steps }
+    }
+    // Half of it within half a minute, all of it within about two.
+    assert half > 60 * 15 && half < 60 * 35 && steps > 60 * 80 && steps < 60 * 160
+    assert g.marks.heat == HOTTEST
+}
+
+test "calling early heats the body, the earlier the more, and never past forty degrees" {
+    let g = calm(0, 1)
+    g.due.clear()
+    g.wave = 0
+    g.state = REST
+    assert g.hurry_heat() == 0.0 && g.hurry() == 0.0
+    g.wave = 3
+    for (rest, hot) in [(16.0f32, 0.7f32), (8.0, 0.35), (0.0, 0.0), (20.0, 0.7)] {
+        g.state = REST
+        g.wave = 3
+        g.unpaid = false
+        g.rest = rest
+        g.heat = 0.5
+        g.energy = 10.0
+        let extra = g.hurry()
+        assert near(g.hurry_heat(), hot) && (extra > 0.0) == (hot > 0.0)
+        assert g.next_wave() && near(g.heat, 0.5 + hot) && g.energy == 10.0 + extra
+        g.due.clear()
+        g.foes.clear()
+    }
+    // On top of a wave that is still being fought it is a whole degree.
+    let _ = tank(mut g, bloodstream.cast.ROD, 100.0, 50.0)
+    g.unpaid = false
+    g.wave = 5
+    g.heat = 2.6
+    assert g.state == FIGHT && g.hurry_heat() == 1.0 && g.hurry() == 35.0 && g.next_wave() && g.heat == HOTTEST
+}
+
+test "a leak costs lives and a tenth of a degree for each, and from 39 degrees on it costs double" {
+    for (warm, bite, storm, cost) in [(0.0f32, 1i32, false, 1i32), (1.99, 1, false, 1), (2.0, 1, false, 2), (3.0, 3, false, 6), (0.0, 1, true, 2), (2.5, 1, true, 4)] {
+        let g = calm(0, 1)
+        let i = tank(mut g, bloodstream.cast.COCCUS, 100.0, 10.0)
+        let f = g.foes[i]
+        g.warm = warm
+        g.heat = 1.0
+        if storm { g.known[bloodstream.cast.STORM] = 1 }
+        g.wound(bite, f)
+        assert g.lives == LIVES - cost && g.leaks == cost && g.lost == cost && near(g.heat, 1.0 + 0.1 * cost.to_f32())
+        g.heat = 2.95
+        g.wound(bite, f)
+        assert g.heat == HOTTEST && g.lives == LIVES - cost * 2
+    }
+}
+
+test "in a fever whatever dies pays 8% more for each degree, and scores half as much again" {
+    for d in [0.0f32, 1.0, 2.5, 3.0] {
+        let g = calm(0, 1)
+        g.warm = d
+        let i = tank(mut g, bloodstream.cast.SPIRAL, 100.0, 50.0)
+        slay(mut g, i)
+        assert near(g.energy, 13.0 * (1.0 + 0.08 * d)) && g.score == (130.0 * (1.0 + 0.5 * d)).round().to_u64() && g.kills == 1
+    }
+    // Winning in a fever counts for more as well.
+    let g = calm(0, 1)
+    g.wave = bloodstream.cast.WAVES
+    g.lives = 10
+    g.heat = 2.0
+    g.warm = 2.0
+    finish(mut g)
+    assert g.state == WON && g.score == 4000
+}
+
+// ---- lymph nodes -----------------------------------------------------------------------------------
+
+test "each lymph node gives a cell within reach just what it says, and big nodes twice as much" {
+    for gift in 0..3u64 { for big in 0..2u64 { for kind in [0u64, 2, 10] {
+        let g = calm(0, 1)
+        g.energy = 9999.0
+        g.known[bloodstream.cast.NODES] = big
+        assert g.place(0, 240.0, 230.0)
+        g.guards[0].kind = kind
+        if kind == 10 { g.guards[0].level = 4 }
+        g.retune()
+        let a = g.guards[0]
+        assert a.gift == 9 && a.rate == 1.0
+        // Just too far away it does nothing.
+        g.plan.lymph = [bloodstream.run.Lymph { x: 240.0, y: 230.0 - bloodstream.cast.LYMPH - 0.5, gift }]
+        g.retune()
+        assert g.guards[0].gift == 9 && g.guards[0].stat.hurt == a.stat.hurt && g.guards[0].rate == 1.0 && g.guards[0].stat.range == a.stat.range
+        g.plan.lymph[0].y += 1.0
+        g.retune()
+        let b = g.guards[0]
+        let k = 1.0 + big.to_f32()
+        assert b.gift == gift
+        assert near(b.stat.range / a.stat.range, if gift == 2 { 1.0 + 0.20 * k } else { 1.0 })
+        // A cell that acts on every note already cannot go faster: it hits that much harder.
+        let fast = gift == 1 && kind == 10
+        assert near(b.rate, if gift == 1 && !fast { 1.0 + 0.25 * k } else { 1.0 })
+        assert near(b.stat.hurt / a.stat.hurt, if gift == 0 { 1.0 + 0.30 * k } else if fast { 1.0 + 0.25 * k } else { 1.0 })
+    } } }
+}
+
+test "a fused cell ripens harder, faster or further: a fifth each time, and each way for the same price" {
+    for m in 0..bloodstream.cast.MAKES {
+        let g = one_of(bloodstream.cast.FUSED + m / 4, 1 + m % 4)
+        let ways = g.ripens(0)
+        assert ways.contains(0) && ways.len() >= 2
+        for way in ways {
+            let h = g.clone()
+            let (a, price) = (h.guards[0], h.grow_price(0, way))
+            for n in 1..=4u64 {
+                let had = h.energy
+                let cost = h.grow_price(0, way)
+                assert h.raise(0, way) && had - h.energy == cost && cost >= price
+                let b = h.guards[0]
+                let up = std.f32.pow(1.2, n.to_f32())
+                assert b.ripe == n && b.quick == (if way == 1 { n } else { 0 }) && b.wide == (if way == 2 { n } else { 0 })
+                // Nothing acts more than once on a note; speed beyond that turns into strength.
+                let most = b.stat.every.to_f32()
+                let over = if way == 1 { (a.stat.pace * up / most).max(1.0) } else { 1.0 }
+                assert near(b.stat.hurt / a.stat.hurt, if way == 0 { up } else { over })
+                assert near(a.rate, a.stat.pace) && near(b.rate / a.rate, if way == 1 { up / over } else { 1.0 })
+                assert near(b.stat.range / a.stat.range, if way == 2 { 1.0 + 0.2 * n.to_f32() } else { 1.0 })
+                if a.stat.venom > 0.0 { assert near(b.stat.venom / a.stat.venom, if way == 0 { up } else { over }) }
+            }
+        }
+        for way in 0..5u64 { if !ways.contains(way) { let had = g.energy; assert !g.raise(0, way) && g.energy == had && g.guards[0].ripe == 0 } }
+    }
+}
+
+test "a helper by a node helps as far as it shows" {
+    for big in 0..2u64 {
+        let g = calm(0, 1)
+        g.energy = 9999.0
+        g.known[bloodstream.cast.NODES] = big
+        g.plan.lymph = [bloodstream.run.Lymph { x: 200.0, y: 190.0, gift: 2 }]
+        assert g.place(bloodstream.cast.HELPER, 230.0, 230.0)
+        let raw = bloodstream.cast.stat(bloodstream.cast.HELPER, 1, 0).range
+        let shown = g.guards[0].stat.range
+        assert near(shown / raw, 1.2 + 0.2 * big.to_f32())
+        // One cell just inside the circle on the screen, and one just outside it.
+        for (far, helped) in [(shown - 4.0, true), (shown + 4.0, false)] {
+            for i in 0..720u64 {
+                let a = i.to_f32() * 0.00873
+                if g.refuse(230.0 + a.cos() * far, 230.0 + a.sin() * far) is .None { assert g.place(0, 230.0 + a.cos() * far, 230.0 + a.sin() * far); break }
+            }
+            assert (g.guards[g.guards.len() - 1].rate > 1.0) == helped
+        }
+        assert g.guards.len() == 3
+    }
+}
+
+test "nothing can be built on a lymph node, and a body without it has room there" {
+    for m in 0..3u64 { for seed in 1..=9u32 {
+        let g = Game.begin(bloodstream.run.Plan.new(m, seed, 1), 0)
+        g.energy = 500.0
+        for i in 0..3u64 {
+            let l = g.plan.lymph[i]
+            assert g.refuse(l.x, l.y) == .Some("NEXT TO THE NODE, NOT ON IT") && !g.place(0, l.x + 20.0, l.y) && g.energy == 500.0 && g.guards.is_empty()
+            assert g.lymph_at(l.x + 40.0, l.y) == .Some(i)
+        }
+        let l = g.plan.lymph[0]
+        g.plan.lymph.clear()
+        assert g.refuse(l.x, l.y) is .None
+    } }
+}
+
+test "the alarm sounds twice a second when something dangerous is almost at the heart" {
+    for (kind, back, loud) in [(bloodstream.cast.ROD, 60.0f32, true), (bloodstream.cast.THIEF, 60.0, false), (bloodstream.cast.ROD, 900.0, false)] {
+        let g = calm(1, 1)
+        let (e, len) = gate_of(g)
+        g.spawn(kind, e, (len - back).max(0.0), 0.0, 0, 0u32, 0)
+        g.foes[0].frozen = 9999.0
+        let calls: u64 = 0
+        for _ in 0..60 * 20u64 { g.step(1.0 / 60.0); for p in g.pings { if p.kind == P_ALARM { calls += 1 } }; g.pings.clear() }
+        assert (g.near > bloodstream.stage.ALARM) == loud
+        // Every second beat for twenty seconds, or not at all.
+        if loud { assert calls >= 13 && calls <= 16 } else { assert calls == 0 }
+    }
+}
+
+// ---- iron thieves and giants -----------------------------------------------------------------------
+
+test "an iron thief that gets away costs a moment of regret, and no life" {
+    for m in 0..3u64 {
+        let g = calm(m, 1)
+        let (e, len) = gate_of(g)
+        g.spawn(bloodstream.cast.THIEF, e, len - 60.0, 0.0, 0, 0u32, 0)
+        let gone = false
+        for _ in 0..60 * 12u64 {
+            g.step(1.0 / 60.0)
+            // It is no danger, so it raises no alarm either.
+            assert g.near == 0.0
+            for c in g.coins { if c.amount == -1.0 { gone = true } }
+        }
+        assert gone && g.foes.is_empty() && g.lives == LIVES && g.leaks == 0 && g.lost == 0 && g.heat == 0.0 && g.energy == 0.0 && g.kills == 0 && g.marks.thieves == 0
+        // The wave still counts as a clean one.
+        finish(mut g)
+        assert g.clean == 1 && g.lives == LIVES
+    }
+}
+
+test "a thief that is caught hands over its treasure, and more of it later in the run" {
+    for n in [3u64, 12, 25] {
+        let g = calm(1, 1)
+        g.wave = n
+        g.warm = 1.0
+        let i = tank(mut g, bloodstream.cast.THIEF, 100.0, 40.0)
+        assert g.hit(i, 9999.0, bloodstream.cast.Stat {}, 0u32)
+        g.sweep(0.0)
+        assert near(g.energy, (30.0 + 7.0 * n.to_f32()) * 1.08) && g.marks.thieves == 1 && g.score == 750
+        let heard = false
+        for p in g.pings { if p.kind == P_THIEF { heard = true } }
+        assert heard
+    }
+}
+
+test "a giant is worth a third of its wave, bites three times, swims slower and pays for it" {
+    for (m, n, kind) in [(0u64, 9u64, bloodstream.cast.ROD), (1, 6, bloodstream.cast.VIRUS), (2, 18, bloodstream.cast.MALARIA)] {
+        let g = calm(m, 3)
+        g.wave = n
+        g.due.clear()
+        g.due.push(Due { at: 0.0, kind, door: 0, group: 0u32, link: 0, slime: false, medic: false, dormant: false, giant: true })
+        g.due.push(Due { at: 1.0e9, kind: 0, door: 0, group: 0u32, link: 0, slime: false, medic: false, dormant: false, giant: false })
+        g.step(1.0 / 60.0)
+        assert g.foes.len() == 1 && g.foes[0].giant
+        let f = g.foes[0]
+        let b = bloodstream.cast.breed(kind)
+        let worth = bloodstream.run.budget(m, n) * bloodstream.cast.toughness(m, n) * bloodstream.cast.virulence(m, 3, n)
+        assert f.hp == f.max && f.max / worth > 0.299 && f.max >= b.hp * bloodstream.cast.toughness(m, n) * 2.1
+        assert f.size > b.size * 1.2 && f.size <= 27.0
+        // Health as the preview shows it is what it really has.
+        assert (g.health(bloodstream.cast.Group { kind, count: 1, giant: true }, n) / f.max - 1.0).abs() < 0.35
+        slay(mut g, 0)
+        assert near(g.energy, b.pays * 2.0 + 20.0 + 3.0 * n.to_f32())
+        // Side by side with a plain one it falls behind.
+        for k in 0..2u64 { let i = tank(mut g, kind, 60.0, 1.0e6); g.foes[i].giant = k == 1; g.foes[i].lean = 0.0; g.foes[i].pick = 0.0 }
+        for _ in 0..120u64 { g.step(1.0 / 60.0) }
+        let slower = (g.foes[1].s - 60.0) / (g.foes[0].s - 60.0)
+        assert slower > 0.70 && slower < 0.88
+        // And at the heart it bites three times as hard.
+        g.foes.clear()
+        let (e, len) = gate_of(g)
+        g.spawn(kind, e, len - 1.0, 0.0, 0, 0u32, 0)
+        g.foes[0].giant = true
+        for _ in 0..240u64 { g.step(1.0 / 60.0) }
+        assert g.foes.is_empty() && g.lost == b.bite * 3
+    }
+    // A giant virus has other plans than breeding.
+    let g = Game.new(0, 9)
+    g.wave = 1
+    g.state = FIGHT
+    g.spawn(bloodstream.cast.VIRUS, 0, 100.0, 0.0, 0, 0u32, 0)
+    g.grow(0)
+    for _ in 0..60 * 12u64 { g.step(1.0 / 60.0); g.pings.clear(); for f in g.foes { assert f.kind == bloodstream.cast.VIRUS && f.giant } }
+}
+
+test "every invader is built its own way, but around the average that the preview shows" {
+    let g = calm(1, 1)
+    g.wave = 8
+    let sum: f32 = 0.0
+    let low: f32 = 1.0e9
+    let top: f32 = 0.0
+    let mean = g.health(bloodstream.cast.Group { kind: bloodstream.cast.ROD, count: 1 }, 8)
+    for _ in 0..1200u64 {
+        g.foes.clear()
+        g.spawn(bloodstream.cast.ROD, 0, 50.0, 0.0, 0, 0u32, 0)
+        let u = g.foes[0].max / mean
+        sum += u
+        low = low.min(u)
+        top = top.max(u)
+        // The big ones are the tough ones.
+        assert (g.foes[0].size > bloodstream.cast.breed(bloodstream.cast.ROD).size) == (u > 1.0)
+    }
+    assert (sum / 1200.0 - 1.0).abs() < 0.05 && low > 0.71 && low < 0.76 && top < 1.35 && top > 1.29
+}
+
+// ---- bosses ----------------------------------------------------------------------------------------
+
+test "the biofilm weaves three coats of slime every bar, and clumps of it break off with staph inside" {
+    let g = calm(0, 1)
+    g.wave = 10
+    let film = tank(mut g, bloodstream.cast.FILM, 90.0, 9000.0)
+    let id = g.foes[film].id
+    until(mut g, 16)
+    let s = bloodstream.cast.Stat {}
+    for bar in 0..4u64 {
+        let i = g.find(id) ?? 99
+        assert g.foes[i].slime == 3u32
+        let hp = g.foes[i].hp
+        // Three hits go into the slime however hard they are, the fourth one hurts.
+        for _ in 0..3u64 { assert !g.hit(i, 1.0e6, s, 0u32) && g.foes[i].hp == hp }
+        assert !g.hit(i, 100.0, s, 0u32) && g.foes[i].hp < hp && g.foes[i].slime == 0u32
+        // Nothing grows back before the bar is over.
+        until(mut g, 8)
+        assert g.foes[g.find(id) ?? 99].slime == 0u32
+        g.foes.truncate(1)
+        until(mut g, 16)
+        // A clump comes off every second bar.
+        assert count(g, bloodstream.cast.COCCUS) == (if g.sixteenth % 32 == 0 { 3u64 } else { 0u64 })
+        for f in g.foes { if f.kind == bloodstream.cast.COCCUS { assert f.slime == 1u32 } }
+    }
+    let i = g.find(id) ?? 99
+    let size = g.foes[i].size
+    g.foes[i].hp = g.foes[i].max * 0.1
+    g.step(1.0 / 60.0)
+    assert g.foes[g.find(id) ?? 99].size < size * 0.7
+    slay(mut g, g.find(id) ?? 99)
+    assert g.marks.film && !g.marks.measles && !g.marks.flukes && g.energy >= 220.0
+}
+
+test "the flukes lay two eggs every second bar, and cells forget everything else for them" {
+    let g = lab([3])
+    g.plan.lymph.clear()
+    g.retune()
+    let pair = tank(mut g, bloodstream.cast.PAIR, 235.0, 1.0e6)
+    let rod = tank(mut g, bloodstream.cast.ROD, 300.0, 9.0e6)
+    let ids = (g.foes[pair].id, g.foes[rod].id)
+    for i in 0..2u64 { g.foes[i].frozen = 9999.0 }
+    g.guards[0].sleep = 9999.0
+    until(mut g, 32)
+    assert count(g, bloodstream.cast.EGG) == 2
+    let sides: f32 = 0.0
+    let far: f32 = 0.0
+    for f in g.foes { if f.kind == bloodstream.cast.EGG { sides += f.lean; far = far.max((f.s - 235.0).abs()) } }
+    assert sides == 0.0 && far < 5.0
+    // Whatever rule a cell follows, an egg in reach comes first.
+    let t = g.guards[0]
+    for rule in 0..bloodstream.cast.RULES.len() { let i = g.target(t.x, t.y, t.stat, rule, []) ?? 99; assert g.foes[i].kind == bloodstream.cast.EGG }
+    // Nobody kills them: they lie there for fourteen beats, and then they are gone. No harm done.
+    let first: Vec<u32> = []
+    for f in g.foes { if f.kind == bloodstream.cast.EGG { first.push(f.id) } }
+    let from = g.beat
+    let gone: f32 = 0.0
+    while gone == 0.0 && g.beat < from + 40.0 { g.step(1.0 / 60.0); g.pings.clear(); if g.find(first[0]) is .None && g.find(first[1]) is .None { gone = g.beat - from } }
+    assert gone > 13.8 && gone < 14.3 && g.kills == 0 && g.lives == LIVES
+    assert g.find(ids.0) is .Some(_) && g.find(ids.1) is .Some(_)
+    // Without the pair no new ones come, and the way is free for the end of the wave.
+    slay(mut g, g.find(ids.0) ?? 99)
+    slay(mut g, g.find(ids.1) ?? 99)
+    g.due.clear()
+    g.unpaid = true
+    while g.state == FIGHT && g.beat < from + 80.0 { g.step(1.0 / 60.0); g.pings.clear() }
+    assert g.state == REST && g.lives == LIVES && g.clean == 1
+}
+
+test "at half its health the pair lets go, and two flukes make a run for it" {
+    let g = calm(0, 1)
+    g.wave = 10
+    let i = tank(mut g, bloodstream.cast.PAIR, 60.0, 8000.0)
+    g.foes[i].hp = 4001.0
+    g.step(1.0 / 60.0)
+    assert g.foes.len() == 1 && g.foes[0].kind == bloodstream.cast.PAIR
+    g.foes[0].hp = 3999.0
+    g.pings.clear()
+    g.step(1.0 / 60.0)
+    assert g.foes.len() == 2
+    for f in g.foes { assert f.kind == bloodstream.cast.FLUKE && near(f.max, 2400.0) && f.hp == f.max && f.size == bloodstream.cast.breed(bloodstream.cast.FLUKE).size }
+    let split = false
+    for p in g.pings { if p.kind == P_SPLIT { split = true } }
+    assert split && g.kills == 0 && !g.marks.flukes && g.seen[bloodstream.cast.FLUKE]
+    // They are faster on their own, and lay no more eggs.
+    assert bloodstream.cast.breed(bloodstream.cast.FLUKE).speed > bloodstream.cast.breed(bloodstream.cast.PAIR).speed * 1.5
+    until(mut g, 32)
+    until(mut g, 32)
+    assert count(g, bloodstream.cast.EGG) == 0 && g.foes.len() == 2
+    slay(mut g, 0)
+    assert g.marks.flukes && g.foes.len() == 1 && g.energy >= 110.0
+    // One blow that is hard enough kills both at once.
+    let h = calm(0, 1)
+    let k = tank(mut h, bloodstream.cast.PAIR, 60.0, 8000.0)
+    assert h.hit(k, 1.0e6, bloodstream.cast.Stat {}, 0u32)
+    h.step(1.0 / 60.0)
+    assert h.foes.is_empty() && h.kills == 1 && h.marks.flukes
+}
+
+test "measles sheds three viruses every bar; the tumour heals, sheds cells of its own and drugs three of yours" {
+    let g = calm(0, 1)
+    g.wave = 10
+    let i = tank(mut g, bloodstream.cast.MEASLES, 60.0, 9000.0)
+    until(mut g, 16)
+    assert count(g, bloodstream.cast.VIRUS) == 3
+    slay(mut g, i)
+    assert g.marks.measles
+    let h = lab([0, 1, 3])
+    assert h.place(4, 252.0, 274.0)
+    h.wave = bloodstream.cast.WAVES
+    let _ = tank(mut h, bloodstream.cast.TUMOUR, 235.0, 1.0e7)
+    h.foes[0].hp = 5.0e6
+    h.foes[0].frozen = 9999.0
+    for t in mut h.guards { t.stat.hurt = 0.0; t.stat.venom = 0.0 }
+    until(mut h, 32)
+    // Five bars or more at 0.8% each, and never above full health.
+    assert h.foes[0].hp >= 5.0e6 + 0.8e5 && count(h, bloodstream.cast.LOOSE) >= 4
+    let asleep: u64 = 0
+    for t in h.guards { if t.sleep > 0.0 { asleep += 1 } }
+    assert asleep == 3
+    h.foes[0].hp = h.foes[0].max
+    until(mut h, 16)
+    assert h.foes[0].hp <= h.foes[0].max
+}
+
+// ---- strains ---------------------------------------------------------------------------------------
+
+test "strain 4 leaves the heart twelve lives, and no strain before it" {
+    for s in 1..=bloodstream.cast.STRAINS {
+        let g = Game.begin(bloodstream.run.Plan.new(1, 4u32, s), 0)
+        let most: i32 = if s >= 4 { 12 } else { 20 }
+        assert g.lives == most && g.full() == most
+        g.known[bloodstream.cast.BLOOD] = 2
+        assert g.full() == most + 10
+    }
+}
+
+test "from strain 5 on invaders swim 12% faster" {
+    let way = [0.0f32, 0.0, 0.0, 0.0]
+    for (k, s) in [(0u64, 1u64), (1, 4), (2, 5), (3, 8)] {
+        let g = calm(1, s)
+        let i = tank(mut g, bloodstream.cast.COCCUS, 40.0, 1.0e6)
+        for _ in 0..180u64 { g.step(1.0 / 60.0) }
+        way[k] = g.foes[i].s - 40.0
+    }
+    assert way[0] > 50.0 && near(way[1], way[0]) && way[2] / way[0] > 1.10 && way[2] / way[0] < 1.14 && near(way[3], way[2])
+}
+
+test "from strain 6 on the next wave resists what killed most of this one" {
+    for s in [5u64, 6, 8] {
+        let g = calm(0, s)
+        g.felled = [4, 9, 2]
+        g.wave = 3
+        finish(mut g)
+        let hard = s >= 6
+        assert g.resist == (if hard { 1u64 } else { 9u64 })
+        // Hunters lose 30%, a fused cell that is half hunter 15%, all others nothing; bosses never resist.
+        for (fam, k) in [((1u64, 9u64), 0.7f32), ((1, 1), 0.7), ((0, 1), 0.85), ((1, 2), 0.85), ((0, 9), 1.0), ((0, 2), 1.0), ((9, 9), 1.0)] {
+            let stat = bloodstream.cast.Stat { fam }
+            let plain = 100.0 * bloodstream.cast.edge(fam, 0)
+            assert near(blow(mut g, bloodstream.cast.COCCUS, stat, 0u32, 0.0, 1.0), if hard { plain * k } else { plain })
+        }
+        let film = bloodstream.cast.Stat { fam: (1, 9), pierce: 1.0 }
+        assert near(blow(mut g, bloodstream.cast.FILM, film, 0u32, 0.0, 1.0), 100.0 * bloodstream.cast.edge((1, 9), 0))
+        // Kills of this wave count, not those of the last one, and a wave nobody was killed in teaches nothing.
+        assert g.next_wave() && g.felled[0] + g.felled[1] + g.felled[2] == 0
+        finish(mut g)
+        assert g.resist == 9
+    }
+}
+
+test "from strain 7 on kills pay 15% less, and the next wave is only six beats away" {
+    for s in [6u64, 7, 8] {
+        let g = calm(0, s)
+        let i = tank(mut g, bloodstream.cast.MALARIA, 100.0, 50.0)
+        slay(mut g, i)
+        assert near(g.energy, if s >= 7 { 34.0 * 0.85 } else { 34.0 })
+        finish(mut g)
+        assert g.state == REST
+        let from = g.beat
+        while g.state == REST && g.beat < from + 60.0 { g.step(1.0 / 60.0); g.pings.clear() }
+        assert g.wave == 2 && (g.beat - from - (if s >= 7 { 6.0f32 } else { PAUSE })).abs() < 0.2
+        // And coming back later is no way around it.
+        finish(mut g)
+        let _ = g.leave_cards()
+        let .Some(h) = Game.from_numbers(g.numbers(), 0) else { assert false; return }
+        assert h.rest == (if s >= 7 { 6.0f32 } else { PAUSE }) && h.lives == g.lives
+    }
+}
+
+test "every strain is tougher than the last, and that goes for infected cells too" {
+    for m in 0..3u64 { for n in [1u64, 10, 20, 40] { for s in 2..=bloodstream.cast.STRAINS { assert bloodstream.cast.virulence(m, s, n) > bloodstream.cast.virulence(m, s - 1, n) } } }
+    let sick = [0.0f32, 0.0, 0.0]
+    for (k, s, iron) in [(0u64, 1u64, 0u64), (1, 8, 0), (2, 8, 2)] {
+        let g = Game.begin(bloodstream.run.Plan.new(0, 9u32, s), 1250)
+        g.known[bloodstream.cast.IRON] = iron
+        g.wave = 12
+        g.state = FIGHT
+        for i in 0..10u64 { g.spawn(bloodstream.cast.VIRUS, 0, 100.0 + i.to_f32() * 9.0, 0.0, 0, 0u32, 0) }
+        for _ in 0..60 * 9u64 { g.step(1.0 / 60.0); g.pings.clear(); for f in g.foes { if f.kind == bloodstream.cast.SICK { sick[k] = f.max } } }
+    }
+    assert sick[0] > 0.0 && near(sick[1] / sick[0], bloodstream.cast.virulence(0, 8, 12)) && near(sick[2] / sick[1], 0.84)
+}
+
+test "a harder strain counts for more: a quarter for each" {
+    for s in 1..=bloodstream.cast.STRAINS {
+        let g = calm(0, s)
+        let i = tank(mut g, bloodstream.cast.TRYPAN, 100.0, 50.0)
+        slay(mut g, i)
+        assert g.score == (180.0 * (1.0 + 0.25 * (s - 1).to_f32())).round().to_u64()
+    }
+}
+
+// ---- cards: each does what it says -----------------------------------------------------------------
+
+test "cards 0 to 2 and 6 to 8: a class or a family hit 25% harder, each time" {
+    for c in 0..3u64 {
+        let kind = [bloodstream.cast.COCCUS, bloodstream.cast.VIRUS, bloodstream.cast.TRYPAN]
+        for n in 0..=3u64 {
+            let g = calm(0, 1)
+            g.known[bloodstream.cast.KNOWS + c] = n
+            for k in 0..3u64 { assert near(blow(mut g, kind[k], bloodstream.cast.Stat {}, 0u32, 0.0, 1.0), 100.0 * (1.0 + (if k == c { 0.25 * n.to_f32() } else { 0.0 }))) }
+        }
+        for three in [[0u64, 1, 2], [3, 4, 5]] {
+            let g = bench_of(three)
+            let was: Vec<f32> = []
+            for t in g.guards { was.push(t.stat.hurt) }
+            g.offer = [bloodstream.cast.ANGER + c]
+            assert g.learn(0)
+            for i in 0..3u64 { assert near(g.guards[i].stat.hurt / was[i], if bloodstream.cast.family(three[i]).0 == c { 1.25 } else { 1.0 }) }
+        }
+    }
+    // A fused cell of two families gains from both.
+    let g = bench_of([0, 5])
+    assert g.fuse(0, 1)
+    let was = g.guards[0].stat.hurt
+    g.known[bloodstream.cast.ANGER] = 1
+    g.known[bloodstream.cast.ANGER + 1] = 1
+    g.retune()
+    assert near(g.guards[0].stat.hurt / was, 1.5)
+}
+
+test "cards 3 to 5 and 9 to 11: interest, reach, prices, lives and energy" {
+    let g = calm(0, 1)
+    g.energy = 1000.0
+    for (n, rate, top) in [(0u64, 0.03f32, 45.0f32), (1, 0.06, 90.0), (2, 0.09, 135.0)] {
+        g.known[bloodstream.cast.SAVINGS] = n
+        g.energy = 1000.0
+        assert (g.interest_now() - 1000.0 * rate).abs() <= 1.0
+        g.energy = 1.0e6
+        assert g.interest_now() == top
+    }
+    let h = bench_of([0, 6])
+    let was = (h.guards[0].stat.range, h.guards[1].stat.range)
+    h.known[bloodstream.cast.REACH] = 3
+    h.retune()
+    assert near(h.guards[0].stat.range / was.0, 1.24) && near(h.guards[1].stat.range / was.1, 1.24)
+    for n in 0..=2u64 {
+        h.known[bloodstream.cast.LEAN] = n
+        let k = 1.0 - 0.08 * n.to_f32()
+        assert h.cell_price(bloodstream.cast.KILLER) == (180.0 * k).round() && h.fuse_price() == (200.0 * k).round()
+        h.known[bloodstream.cast.FUSING] = 1
+        assert h.fuse_price() == (100.0 * k).round()
+        h.known[bloodstream.cast.FUSING] = 0
+    }
+    let b = calm(0, 1)
+    b.lives = 3
+    b.wave = 6
+    b.offer = [bloodstream.cast.BLOOD]
+    assert b.learn(0) && b.lives == 8 && b.full() == 25
+    b.offer = [bloodstream.cast.SUGAR]
+    let had = b.energy
+    assert b.learn(0) && b.energy == had + 250.0
+}
+
+test "card 12, opsonins: eaters hit tagged invaders half as hard again, and nobody else does" {
+    let g = calm(0, 1)
+    for (on, fam, mark, k) in [(1u64, (0u64, 9u64), 4.0f32, 1.5f32), (1, (0, 9), 0.0, 1.0), (1, (1, 9), 4.0, 1.0), (1, (2, 0), 4.0, 1.5), (0, (0, 9), 4.0, 1.0)] {
+        g.known[bloodstream.cast.OPSONIN] = on
+        assert near(blow(mut g, bloodstream.cast.COCCUS, bloodstream.cast.Stat { fam }, 0u32, mark, 1.0), 100.0 * bloodstream.cast.edge(fam, 0) * k)
+    }
+}
+
+test "card 13, histamine: every burst slows by 35%" {
+    let slow = [0.0f32, 0.0]
+    for way in 0..2u64 {
+        let g = bench_of([4, 0])
+        g.offer = [bloodstream.cast.HISTAMINE]
+        if way == 1 { assert g.learn(0) && g.guards[0].stat.chill == 0.35 && g.guards[1].stat.chill == 0.0 }
+        let i = tank(mut g, bloodstream.cast.MALARIA, 235.0, 1.0e7)
+        for _ in 0..90u64 { g.step(1.0 / 60.0); g.pings.clear() }
+        slow[way] = g.foes[i].slow
+    }
+    assert slow[0] > 0.99 && slow[1] < 0.67 && slow[1] > 0.64
+}
+
+test "card 14, iron lock: every invader has 8% less health, bosses and giants too" {
+    for kind in [bloodstream.cast.COCCUS, bloodstream.cast.VIRUS, bloodstream.cast.MALARIA, bloodstream.cast.MEASLES] {
+        let max = [0.0f32, 0.0, 0.0]
+        let giant = [0.0f32, 0.0, 0.0]
+        for n in 0..=2u64 {
+            let g = calm(1, 1)
+            g.known[bloodstream.cast.IRON] = n
+            g.spawn(kind, 0, 50.0, 0.0, 0, 0u32, 0)
+            max[n] = g.foes[0].max
+            g.grow(0)
+            giant[n] = g.foes[0].max
+        }
+        assert near(max[1] / max[0], 0.92) && near(max[2] / max[0], 0.84) && near(giant[2] / giant[0], 0.84)
+    }
+}
+
+test "card 15, cold shock: whatever is slowed takes 25% more, each time" {
+    let g = calm(0, 1)
+    let s = bloodstream.cast.Stat {}
+    for n in 0..=2u64 {
+        g.known[bloodstream.cast.STUCK] = n
+        assert near(blow(mut g, bloodstream.cast.ROD, s, 0u32, 0.0, 0.6), 100.0 + 25.0 * n.to_f32()) && near(blow(mut g, bloodstream.cast.ROD, s, 0u32, 0.0, 1.0), 100.0)
+    }
+    // A platelet slows enough for it, also the corkscrews that swim through clots.
+    let h = bench_of([2])
+    for kind in [bloodstream.cast.ROD, bloodstream.cast.SPIRAL] { let _ = tank(mut h, kind, 235.0, 1.0e6) }
+    for _ in 0..30u64 { h.step(1.0 / 60.0) }
+    for f in h.foes { assert f.slow < 0.93 }
+}
+
+test "card 16, deep marrow: 50% more energy after every wave, each time" {
+    for (n, level, path, want) in [(0u64, 1u64, 0u64, 30.0f32), (1, 1, 0, 45.0), (2, 2, 0, 132.0), (3, 3, 1, 325.0)] {
+        let g = calm(0, 1)
+        g.energy = 9999.0
+        assert g.place(bloodstream.cast.MARROW, 230.0, 230.0)
+        g.guards[0].level = level
+        g.guards[0].path = path
+        g.known[bloodstream.cast.DEEP] = n
+        g.retune()
+        finish(mut g)
+        assert g.tally.marrow == want
+    }
+}
+
+test "card 17, growth factor: growing and ripening cost 15% less, and nothing else does" {
+    let g = bench_of([0, 5])
+    let h = calm(0, 1)
+    h.energy = 9999.0
+    assert h.place(5, 230.0, 230.0)
+    let first = h.grow_price(0, 0)
+    assert g.fuse(0, 1)
+    let ripe = g.grow_price(0, 0)
+    let was = (g.cell_price(3), g.fuse_price())
+    g.known[bloodstream.cast.GROWTH] = 1
+    h.known[bloodstream.cast.GROWTH] = 1
+    assert h.grow_price(0, 0) == (first * 0.85).round() && g.grow_price(0, 0) == (ripe * 0.85).round() && (g.cell_price(3), g.fuse_price()) == was
+    let had = h.energy
+    assert h.raise(0, 0) && h.energy == had - (first * 0.85).round()
+}
+
+test "card 18, swarm call: a kill makes the eaters near it strike again at once" {
+    for on in 0..2u64 {
+        let g = calm(0, 1)
+        g.energy = 9999.0
+        assert g.place(1, 230.0, 230.0) && g.place(0, 274.0, 233.0) && g.place(3, 252.0, 272.0) && g.place(1, 700.0, 460.0)
+        g.known[bloodstream.cast.SWARM] = on
+        for t in mut g.guards { t.wait = 5.0 }
+        let i = tank(mut g, bloodstream.cast.COCCUS, 240.0, 10.0)
+        slay(mut g, i)
+        let soon: f32 = if on == 1 { 0.0 } else { 5.0 }
+        // Two eaters in reach; the B cell is none, and the last one is far away.
+        assert g.guards[0].wait == soon && g.guards[1].wait == soon && g.guards[2].wait == 5.0 && g.guards[3].wait == 5.0
+    }
+}
+
+test "card 19, complement: whatever dies hurts all around it, and nothing further off" {
+    for on in 0..2u64 {
+        let g = calm(0, 1)
+        g.known[bloodstream.cast.COMPLEMENT] = on
+        let dead = tank(mut g, bloodstream.cast.MALARIA, 200.0, 5000.0)
+        let close = tank(mut g, bloodstream.cast.ROD, 220.0, 9000.0)
+        let small = tank(mut g, bloodstream.cast.COCCUS, 190.0, 100.0)
+        let far = tank(mut g, bloodstream.cast.ROD, 320.0, 9000.0)
+        let ids = [g.foes[close].id, g.foes[small].id, g.foes[far].id]
+        slay(mut g, dead)
+        let lost: Vec<f32> = []
+        for id in ids { let f = g.foes[g.find(id) ?? 99]; lost.push(f.max - f.hp) }
+        // Nine percent of what the dead one had, but never more than half of anyone.
+        if on == 1 { assert near(lost[0], 450.0) && near(lost[1], 50.0) && lost[2] == 0.0 } else { assert lost == [0.0f32, 0.0, 0.0] }
+    }
+    // A whole crowd can go off like this, one after the other, and all of it is paid for.
+    let g = calm(0, 1)
+    g.known[bloodstream.cast.COMPLEMENT] = 1
+    for k in 0..12u64 { let i = tank(mut g, bloodstream.cast.COCCUS, 180.0 + k.to_f32() * 8.0, 100.0); g.foes[i].hp = if k == 0 { 0.0 } else { 6.0 } }
+    for _ in 0..30u64 { g.sweep(0.0) }
+    assert g.foes.is_empty() && g.kills == 12 && g.energy == 60.0
+}
+
+test "card 20, memory cells: a new cell starts one step grown, at the price of a young one" {
+    let g = calm(0, 1)
+    g.energy = 1000.0
+    g.offer = [bloodstream.cast.ELDERS]
+    assert g.learn(0) && g.place(0, 230.0, 230.0) && g.guards[0].level == 2 && g.energy == 950.0 && g.guards[0].spent == 50.0
+    assert g.guards[0].stat.every == bloodstream.cast.stat(0, 2, 0).every
+    // Then its last step is the next one.
+    assert !g.raise(0, 0) && g.raise(0, 1) && g.guards[0].level == 3
+}
+
+test "card 21, master cells: fused cells hit 30% harder, others do not" {
+    let g = bench_of([0, 5, 3])
+    assert g.fuse(0, 1)
+    let was = (g.guards[0].stat.hurt, g.guards[1].stat.hurt)
+    g.offer = [bloodstream.cast.MASTERS]
+    assert g.learn(0) && near(g.guards[0].stat.hurt / was.0, 1.3) && g.guards[1].stat.hurt == was.1
+}
+
+test "card 22, good sleep: a wave without a leak gives one life back, up to all of them" {
+    for (on, lives, leaks, after) in [(1u64, 7i32, 0i32, 8i32), (1, 7, 2, 7), (1, 20, 0, 20), (0, 7, 0, 7)] {
+        let g = calm(0, 1)
+        g.known[bloodstream.cast.SLEEP] = on
+        g.lives = lives
+        g.leaks = leaks
+        finish(mut g)
+        assert g.lives == after && g.tally.healed == (after > lives)
+    }
+}
+
+test "card 23, perforin: all cells ignore half of all armour" {
+    let g = bench_of([0, 2, 5])
+    g.wave = 6
+    let armour = bloodstream.cast.breed(bloodstream.cast.MALARIA).armour * bloodstream.cast.armour_at(6)
+    let plain = blow(mut g, bloodstream.cast.MALARIA, g.guards[0].stat, 0u32, 0.0, 1.0)
+    g.offer = [bloodstream.cast.DEFENSIN]
+    assert g.learn(0)
+    for t in g.guards { assert t.stat.pierce >= 0.5 }
+    let sharp = blow(mut g, bloodstream.cast.MALARIA, g.guards[0].stat, 0u32, 0.0, 1.0)
+    assert armour > 5.0 && near(sharp - plain, armour * 0.5)
+}
+
+test "card 24, adrenaline: the heart starts again once, with six lives, and never twice" {
+    let g = calm(0, 1)
+    g.known[bloodstream.cast.SHOCK] = 1
+    g.lives = 2
+    let i = tank(mut g, bloodstream.cast.ROD, 100.0, 50.0)
+    let f = g.foes[i]
+    g.wound(12, f)
+    assert g.state == FIGHT && g.lives == 6 && g.revived && g.lost == 2 && g.foes[i].frozen == 3.0
+    let heard = false
+    for p in g.pings { if p.kind == P_REVIVE { heard = true }; assert p.kind != P_LOSE }
+    assert heard
+    // Everything comes to a stop for three beats, then the fight goes on.
+    for _ in 0..40u64 { g.step(1.0 / 60.0) }
+    let s = g.foes[i].s
+    for _ in 0..40u64 { g.step(1.0 / 60.0) }
+    assert (g.foes[i].s - s).abs() < 0.3
+    for _ in 0..180u64 { g.step(1.0 / 60.0) }
+    assert g.foes[i].s > s + 5.0
+    g.wound(6, f)
+    assert g.state == LOST && g.lives == 0
+    // Without the card the first time is the last.
+    let h = calm(0, 1)
+    h.wound(20, f)
+    assert h.state == LOST && !h.revived
+}
+
+test "adrenaline that has worked, was wiped out by measles and is learnt again works again" {
+    let g = calm(0, 1)
+    let i = tank(mut g, bloodstream.cast.MEASLES, 60.0, 50.0)
+    let f = g.foes[i]
+    g.offer = [bloodstream.cast.SHOCK]
+    assert g.learn(0)
+    // The heart stops and starts again, but by then the measles are in.
+    g.wound(20, f)
+    assert g.state == FIGHT && g.lives == 6 && g.known[bloodstream.cast.SHOCK] == 0
+    for again in [false, true] {
+        g.state = REST
+        let .Some(h) = Game.from_numbers(g.numbers(), 0) else { assert false; return }
+        if again { h.offer = [bloodstream.cast.SHOCK]; assert h.learn(0) }
+        h.wound(6, f)
+        assert (h.state == LOST) == !again
+    }
+}
+
+test "card 25, hot blood: every degree of fever makes cells hit 10% harder" {
+    let g = calm(0, 1)
+    g.known[bloodstream.cast.HEAT] = 1
+    for d in [0.0f32, 1.0, 2.5] { g.warm = d; assert near(blow(mut g, bloodstream.cast.ROD, bloodstream.cast.Stat {}, 0u32, 0.0, 1.0), 100.0 + 10.0 * d) }
+}
+
+test "card 26, clones: every fourth cell is free, and taking cells back does not fool it" {
+    let g = calm(0, 1)
+    g.state = REST
+    g.energy = 1000.0
+    g.offer = [bloodstream.cast.CLONES]
+    assert g.learn(0)
+    let at = [230.0f32, 274.0, 318.0, 362.0]
+    for i in 0..3u64 { assert !g.clone_next() && g.place(0, at[i], 230.0 + i.to_f32() * 3.0) }
+    assert g.energy == 850.0 && g.clone_next() && g.cell_price(5) == 0.0
+    g.energy = 0.0
+    assert g.place(5, 252.0, 274.0) && g.energy == 0.0 && g.guards[3].spent == 0.0 && !g.clone_next()
+    // A clone taken back is worth nothing, but comes again; those that paid for it are sold, not undone.
+    g.sell(3)
+    assert g.energy == 0.0 && g.clone_next() && g.place(5, 252.0, 274.0) && !g.clone_next()
+    for i in 0..3u64 { assert g.refund(i) == 37.0 }
+    // Placing three and taking them back must not make the next one free, however often it is tried.
+    let h = calm(0, 1)
+    h.state = REST
+    h.known[bloodstream.cast.CLONES] = 1
+    h.energy = 200.0
+    for _ in 0..20u64 { assert h.place(0, 230.0, 230.0) && !h.clone_next(); h.sell(0); assert h.energy == 200.0 }
+    // Counting on goes on over waves.
+    for i in 0..2u64 { assert h.place(0, at[i], 230.0 + i.to_f32() * 3.0) }
+    assert h.next_wave() && h.place(0, at[2], 236.0) && h.clone_next()
+}
+
+test "card 28, lone hunters: 40% harder without a neighbour; card 33, close ranks: 8% for each one" {
+    let g = calm(0, 1)
+    g.energy = 9999.0
+    assert g.place(0, 230.0, 230.0) && g.place(0, 700.0, 460.0)
+    let hurt = g.guards[0].stat.hurt
+    g.known[bloodstream.cast.LONE] = 1
+    g.known[bloodstream.cast.CLOSE] = 2
+    g.retune()
+    assert near(g.guards[0].stat.hurt / hurt, 1.4) && g.guards[0].near == 0
+    assert g.place(2, 274.0, 233.0) && g.guards[0].near == 1 && near(g.guards[0].stat.hurt / hurt, 1.16) && near(g.guards[1].stat.hurt / hurt, 1.4)
+    assert g.place(2, 252.0, 272.0) && g.guards[0].near == 2 && near(g.guards[0].stat.hurt / hurt, 1.32)
+    // A cell that goes leaves the others alone again.
+    g.sell(3)
+    g.sell(2)
+    assert near(g.guards[0].stat.hurt / hurt, 1.4)
+}
+
+test "card 29, last stand: every life lost makes cells hit 3% harder" {
+    let g = calm(0, 1)
+    g.known[bloodstream.cast.STAND] = 1
+    let i = tank(mut g, bloodstream.cast.ROD, 100.0, 50.0)
+    let f = g.foes[i]
+    for lost in [0i32, 1, 7] {
+        if lost > g.lost { g.wound(lost - g.lost, f) }
+        assert g.lost == lost && near(blow(mut g, bloodstream.cast.ROD, bloodstream.cast.Stat {}, 0u32, 0.0, 1.0), 100.0 + 3.0 * lost.to_f32())
+    }
+}
+
+test "card 30, spreading poison: it jumps to the nearest one when its victim dies" {
+    for on in 0..2u64 {
+        let g = calm(0, 1)
+        g.known[bloodstream.cast.VENOM] = on
+        let sick = tank(mut g, bloodstream.cast.ROD, 200.0, 50.0)
+        let next = tank(mut g, bloodstream.cast.ROD, 225.0, 5000.0)
+        let other = tank(mut g, bloodstream.cast.ROD, 260.0, 5000.0)
+        let ids = (g.foes[next].id, g.foes[other].id)
+        g.foes[sick].venom = 12.0
+        g.foes[sick].venomed = 3.0
+        g.foes[sick].venom_by = 77u32
+        slay(mut g, sick)
+        let a = g.foes[g.find(ids.0) ?? 99]
+        let b = g.foes[g.find(ids.1) ?? 99]
+        assert a.venom == 12.0 * on.to_f32() && a.venomed == 6.0 * on.to_f32() && b.venom == 0.0 && (a.venom_by == 77u32) == (on == 1)
+        // And it eats: twelve a beat.
+        for _ in 0..60u64 { g.step(1.0 / 60.0) }
+        assert (g.foes[g.find(ids.0) ?? 99].hp < 4990.0) == (on == 1)
+    }
+}
+
+test "card 31, trained cells: 5% harder for every 20 kills, up to 60%" {
+    let g = calm(0, 1)
+    g.energy = 100.0
+    assert g.place(3, 230.0, 230.0) || g.energy < 110.0
+    g.energy = 500.0
+    assert g.place(3, 230.0, 230.0)
+    let id = g.guards[0].id
+    for (kills, k) in [(0u64, 1.0f32), (19, 1.0), (20, 1.05), (100, 1.25), (239, 1.55), (240, 1.6), (9000, 1.6)] {
+        g.guards[0].kills = kills
+        g.known[bloodstream.cast.TRAINED] = 1
+        assert near(blow(mut g, bloodstream.cast.ROD, bloodstream.cast.Stat {}, id, 0.0, 1.0), 100.0 * k)
+        g.known[bloodstream.cast.TRAINED] = 0
+        assert near(blow(mut g, bloodstream.cast.ROD, bloodstream.cast.Stat {}, id, 0.0, 1.0), 100.0)
+    }
+}
+
+test "card 32, cytokine storm: cells a quarter faster" {
+    let done = [0.0f32, 0.0]
+    for way in 0..2u64 {
+        let g = bench_of([0])
+        g.offer = [bloodstream.cast.STORM]
+        if way == 1 { assert g.learn(0) && g.guards[0].rate == 1.25 }
+        let i = tank(mut g, bloodstream.cast.MALARIA, 235.0, 1.0e6)
+        g.foes[i].frozen = 9999.0
+        wait(mut g, 30.0)
+        done[way] = g.guards[0].done
+    }
+    assert done[1] / done[0] > 1.19 && done[1] / done[0] < 1.31
+}
+
+test "all bonuses on damage add up, and none is lost on the way to the invader" {
+    let g = calm(0, 1)
+    for c in [bloodstream.cast.KNOWS, bloodstream.cast.HEAT, bloodstream.cast.STAND, bloodstream.cast.STUCK, bloodstream.cast.OPSONIN] { g.known[c] = 1 }
+    g.warm = 2.0
+    g.lost = 5
+    let s = bloodstream.cast.Stat { fam: (0, 9) }
+    assert near(blow(mut g, bloodstream.cast.COCCUS, s, 0u32, 3.0, 0.5), 150.0 * (1.0 + 0.25 + 0.20 + 0.15 + 0.25 + 0.50))
+}
+
+// ---- cards on the table ----------------------------------------------------------------------------
+
+test "cards: three different ones, none closed or used up, rare ones seldom, and after a boss only those" {
+    let rare: u64 = 0
+    let all: u64 = 0
+    for seed in 1..=150u32 {
+        let g = Game.begin(bloodstream.run.Plan.new(1, seed, 1), 0)
+        for c in bloodstream.cast.LOCKED..bloodstream.cast.CARDS { g.open[c] = c % 2 == 0 }
+        for n in [2u64, 4, 6, 8, 10, 12, 20] {
+            g.wave = n
+            g.deal()
+            assert g.offer.len() == 3 && g.offer[0] != g.offer[1] && g.offer[1] != g.offer[2] && g.offer[0] != g.offer[2]
+            for c in g.offer {
+                assert g.open[c] && g.known[c] < bloodstream.cast.most(c)
+                if n % 10 == 0 { assert bloodstream.cast.rare(c) } else { all += 1; if bloodstream.cast.rare(c) { rare += 1 } }
+            }
+            assert g.learn((seed.to_u64() + n) % 3)
+        }
+    }
+    assert rare * 100 > all * 3 && rare * 100 < all * 14
+}
+
+test "in a run without end the simple cards come round again once all is learned" {
+    let g = Game.crowd(2, 4, 0)
+    g.endless = true
+    for n in 11..60u64 {
+        g.wave = n * 2
+        g.deal()
+        assert g.offer.len() == 3 && g.offer[0] != g.offer[1] && g.offer[1] != g.offer[2] && g.offer[0] != g.offer[2]
+        assert g.learn(n % 3)
+    }
+    for c in 0..bloodstream.cast.CARDS { g.known[c] = std.num.max(g.known[c], bloodstream.cast.most(c)) }
+    for n in 60..90u64 {
+        g.wave = n
+        g.deal()
+        assert g.offer.len() == 3 && g.offer[0] != g.offer[1] && g.offer[1] != g.offer[2] && g.offer[0] != g.offer[2]
+        for c in g.offer { assert c < 12 && c != bloodstream.cast.LEAN && c != bloodstream.cast.FUSING }
+        assert g.learn(n % 3)
+    }
+}
+
+test "other cards cost more every time, leaving them pays, and both wait for the next offer" {
+    for n in [2u64, 8, 20, 60] {
+        let g = calm(0, 1)
+        g.wave = n
+        assert !g.shuffle() && !g.leave_cards()
+        g.deal()
+        let price = 20.0 + 5.0 * std.num.min(n, 40).to_f32()
+        g.energy = price * 7.0 - 1.0
+        for k in 0..2u64 {
+            let had = g.energy
+            assert g.shuffle_price() == price * [1.0f32, 2.0][k] && g.shuffle() && g.energy == had - price * [1.0f32, 2.0][k] && g.offer.len() == 3
+        }
+        // One short: nothing changes hands, and the cards stay.
+        let same = g.offer.clone()
+        let had = g.energy
+        assert g.shuffle_price() == price * 4.0 && had == price * 4.0 - 1.0 && !g.shuffle() && g.offer == same && g.energy == had
+        assert g.leave_price() == 50.0 + 12.0 * std.num.min(n, 40).to_f32()
+        let gift = g.leave_price()
+        // Beside a card that gives energy the cards cannot be left, so put another in its place.
+        for i in 0..3u64 { if g.offer[i] == bloodstream.cast.SUGAR { g.offer[i] = bloodstream.cast.BLOOD } }
+        assert g.leave_cards() && g.offer.is_empty() && g.energy == had + gift
+        // Nothing was learned, and the next time a shuffle is cheap again.
+        for c in g.known { assert c == 0 }
+        g.wave = n + (if n % 2 == 0 { 2 } else { 1 })
+        g.endless = true
+        finish(mut g)
+        assert g.offer.len() == 3 && g.shuffles == 0
+    }
+}
+
+test "leaks bring help, a clean wave brings points, and the row of clean ones counts to the end" {
+    let g = calm(0, 1)
+    g.wave = 3
+    g.leaks = 3
+    finish(mut g)
+    assert g.tally.alarm == 24.0 && g.gained == bloodstream.cast.reward(3) + 24.0 && g.clean == 0 && g.score == 0
+    for n in 4..=8u64 {
+        g.wave = n
+        finish(mut g)
+        assert g.clean == n - 3 && g.marks.streak == n - 3 && g.tally.alarm == 0.0
+        g.offer.clear()
+    }
+    assert g.score == 30 * (4 + 5 + 6 + 7 + 8)
+    g.leaks = 40
+    g.wave = 9
+    finish(mut g)
+    // Help has an end too.
+    assert g.tally.alarm == 96.0 && g.clean == 0 && g.marks.streak == 5
+    // The last wave is won, not paid, but it is one without a leak like any other.
+    for leaks in [0i32, 1] {
+        let h = calm(0, 1)
+        h.wave = bloodstream.cast.WAVES
+        h.clean = 9
+        h.marks.streak = 9
+        h.leaks = leaks
+        finish(mut h)
+        assert h.state == WON && h.marks.streak == (if leaks == 0 { 10u64 } else { 9u64 })
+        h.go_endless()
+        assert h.marks.streak == (if leaks == 0 { 10u64 } else { 9u64 }) && h.clean == (if leaks == 0 { 10u64 } else { 0u64 })
+    }
+}
+
+test "no wave can be called on top of one that ends with cards, and one that leaks is not a clean one" {
+    let g = calm(0, 1)
+    g.due.clear()
+    g.wave = 4
+    g.clean = 3
+    g.unpaid = true
+    let (e, len) = gate_of(g)
+    g.spawn(bloodstream.cast.ROD, e, len - 90.0, 0.0, 0, 0u32, 0)
+    // A wave that ends with cards has to be fought to its end first.
+    assert !g.next_wave() && g.offer.is_empty() && g.state == FIGHT && g.clean == 3
+    while g.state == FIGHT && g.time < 60.0 { g.step(1.0 / 60.0); g.pings.clear() }
+    assert g.offer.len() == 3
+    g.offer.clear()
+    assert g.state == REST && g.wave == 4 && g.lost == 1 && g.clean == 0
+    let had = g.energy
+    // It is not paid for twice.
+    assert g.next_wave() && g.wave == 5 && g.energy <= had + 40.0
+}
+
+test "whoever did the most is named after the wave, with the kills of that wave alone" {
+    let g = bench_of([0, 5])
+    g.guards[0].done = 900.0
+    g.guards[0].was = 100.0
+    g.guards[0].kills = 9
+    g.guards[0].before = 4
+    g.guards[1].done = 5000.0
+    g.guards[1].was = 4500.0
+    g.guards[1].kills = 70
+    g.guards[1].before = 60
+    finish(mut g)
+    assert g.tally.best == g.guards[0].id && g.tally.kills == 5
+    // A fused cell keeps what both halves did.
+    g.energy = 9999.0
+    assert g.fuse(0, 1) && g.guards[0].kills == 79 && g.guards[0].done == 5900.0
+}
+
+// ---- the same again, or something else ---------------------------------------------------------------
+
+/// Plays a run and keeps its numbers at every rest.
+fn diary(which: u64, seed: u32, strain: u64, style: u64) -> Vec<Vec<i64>> {
+    let g = Game.begin(bloodstream.run.Plan.new(which, seed, strain), 120)
+    let b = bloodstream.bot.Bot.new(g, style)
+    let out: Vec<Vec<i64>> = []
+    let wave: u64 = 0
+    while g.state < WON && g.time < 1200.0 {
+        b.play(mut g)
+        g.step(1.0 / 60.0)
+        g.pings.clear()
+        if g.wave != wave { wave = g.wave; out.push(g.numbers()) }
+    }
+    out
+}
+fn twins(which: u64, strain: u64, style: u64) {
+    let a = diary(which, 11u32, strain, style)
+    assert a.len() > 5 && a == diary(which, 11u32, strain, style)
+    // Another seed is another run from the first waves on.
+    let c = diary(which, 12u32, strain, style)
+    let same: u64 = 0
+    for i in 0..std.num.min(a.len(), c.len()) { if a[i] == c[i] { same += 1 } }
+    assert same == 0
+}
+test "one seed is always the same run and another seed is another, in the arm" { twins(0, 2, bloodstream.bot.CLEVER) }
+test "one seed is always the same run and another seed is another, in the lungs" { twins(1, 1, bloodstream.bot.HOTHEAD) }
+test "one seed is always the same run and another seed is another, at the heart" { twins(2, 1, bloodstream.bot.RANDOM) }
+
+test "no fight changes what cards are offered" {
+    for seed in 1..=20u32 {
+        let offers: Vec<Vec<u64>> = []
+        for way in 0..2u64 {
+            let g = Game.crowd(1, seed, 0)
+            g.wave = 2
+            // One of the two has fought: its other dice have rolled on.
+            if way == 1 { for _ in 0..50u64 { let _ = g.dice.roll() }; g.kills = 30; g.score = 999 }
+            finish(mut g)
+            offers.push(g.offer.clone())
+        }
+        assert offers[0] == offers[1] && offers[0].len() == 3
+    }
+}
+
+// ---- every run comes to an end ---------------------------------------------------------------------
+
+/// Plays a whole run, well or badly, until the heart is safe or stops; with `on`, past the last wave.
+fn ends(which: u64, seed: u32, strain: u64, style: u64, on: bool) {
+    let g = Game.begin(bloodstream.run.Plan.new(which, seed, strain), 120)
+    let b = bloodstream.bot.Bot.new(g, style)
+    let hanging: f32 = 0.0
+    while g.state != LOST && (on || g.state != WON) && g.time < 3600.0 {
+        if g.state == WON { g.go_endless() }
+        b.play(mut g)
+        g.step(1.0 / 60.0)
+        g.pings.clear()
+        // No wave may hang on somebody who never arrives.
+        hanging = if g.state == FIGHT && g.due.is_empty() { hanging + 1.0 / 60.0 } else { 0.0 }
+        assert hanging < 200.0
+        assert g.foes.len() <= 260 && g.energy >= 0.0 && g.heat <= HOTTEST && g.lives <= g.full()
+    }
+    assert g.state >= WON && (!on || g.state == LOST && g.wave > 21)
+}
+test "every run ends, whoever plays it, in the arm" { ends(0, 41u32, 8, bloodstream.bot.CASUAL, false); ends(0, 42u32, 3, bloodstream.bot.RANDOM, false); ends(0, 43u32, 1, 10 + bloodstream.cast.PLATE, false) }
+test "every run ends, whoever plays it, in the lungs" { ends(1, 44u32, 7, bloodstream.bot.HOTHEAD, false); ends(1, 45u32, 2, bloodstream.bot.BANKER, false); ends(1, 46u32, 1, 10 + bloodstream.cast.HELPER, false) }
+test "every run ends, whoever plays it, at the heart" { ends(2, 47u32, 5, bloodstream.bot.THRIFTY, false); ends(2, 48u32, 1, bloodstream.bot.CASUAL, false); ends(2, 49u32, 8, bloodstream.bot.RANDOM, false) }
+test "a run without end ends as well" { ends(0, 50u32, 1, bloodstream.bot.THRIFTY, true) }
+
+// ---- things that once went wrong in the fight --------------------------------------------------------
+
+/// How often a FREEZER that was placed as cell number `before + 1` stops the stream, and in how many bars.
+fn freezes(before: u64) -> (u64, u64) {
+    let g = Game.crowd(0, 4u32, 40)
+    g.energy = 99999.0
+    let n: u64 = 0
+    let x: f32 = 60.0
+    while n < before && x < 1200.0 { if g.refuse(x, 400.0) is .None && gap(x, 400.0, 230.0, 230.0) > 300.0 && g.place(bloodstream.cast.NEUTRO, x, 400.0) { n += 1 }; x += 20.0 }
+    assert n == before && g.place(bloodstream.cast.PLATE, 230.0, 230.0)
+    assert g.raise(before, 0) && g.raise(before, 1) && g.guards[before].stat.stun > 0.0
+    g.state = FIGHT
+    g.wave = 1
+    g.due.push(Due { at: 9999.0, kind: 0, door: 0, group: 0u32, link: 0, slime: false, medic: false, dormant: false, giant: false })
+    let stops: u64 = 0
+    let bars: u64 = 0
+    let last = g.sixteenth
+    for k in 0..2400u64 {
+        if k % 30 == 0 { let _ = tank(mut g, bloodstream.cast.COCCUS, 60.0, 1.0e9) }
+        let was: Vec<(u32, f32)> = []
+        for f in g.foes { was.push((f.id, f.frozen)) }
+        g.step(1.0 / 60.0)
+        g.pings.clear()
+        if g.sixteenth / 16 != last / 16 { bars += 1 }
+        last = g.sixteenth
+        let any = false
+        for f in g.foes { for w in was { if w.0 == f.id && f.frozen > w.1 + 0.2 { any = true } } }
+        if any { stops += 1 }
+    }
+    (stops, bars)
+}
+test "a freezer stops the stream once in every bar, whichever cell of the body it is" {
+    for before in 0..6u64 { let (stops, bars) = freezes(before); assert bars > 8 && stops + 2 >= bars && stops <= bars + 1 }
+}
+
+/// What a kill pays, with or without the greed of a macrophage and a B cell together.
+fn worth(kind: u64, giant: bool, dormant: bool, loot: bool, path: u64) -> f32 {
+    let g = Game.begin(bloodstream.run.Plan.new(0, 4u32, 1), 1)
+    g.wave = 12
+    g.state = FIGHT
+    g.energy = 0.0
+    g.spawn(kind, 0, 300.0, 0.0, 0, 0u32, 0)
+    g.foes[0].dormant = dormant
+    g.foes[0].giant = giant
+    let s = bloodstream.cast.stat(bloodstream.cast.fusion(bloodstream.cast.MACRO, bloodstream.cast.BCELL), 4, path)
+    s.hurt = 1.0e9
+    if !loot { s.loot = 0.0 }
+    for _ in 0..3u64 { if g.foes.is_empty() { break }; let _ = g.hit(0, 1.0e9, s, 0u32); g.sweep(0.0) }
+    assert g.foes.is_empty()
+    g.energy
+}
+test "a harvester and its three likes double what every kill pays, also of giants, thieves and those that get up again" {
+    for path in 1..=4u64 { for (kind, giant, dormant) in [(bloodstream.cast.COCCUS, false, false), (bloodstream.cast.ROD, true, false), (bloodstream.cast.THIEF, false, false), (bloodstream.cast.ROD, false, true)] {
+        let k = worth(kind, giant, dormant, true, path) / worth(kind, giant, dormant, false, path)
+        assert k > 1.7 && k < 2.1
+    } }
+}
+
+test "with clones, placing and selling over and over again gives nothing for free" {
+    let g = Game.crowd(0, 4u32, 40)
+    g.energy = 3000.0
+    g.wave = 4
+    g.state = REST
+    g.offer = [bloodstream.cast.CLONES]
+    assert g.learn(0)
+    let spots: Vec<(f32, f32)> = []
+    let y: f32 = 40.0
+    while y < 700.0 { let x: f32 = 30.0; while x < 1250.0 { if g.refuse(x, y) is .None { spots.push((x, y)) }; x += 39.0 }; y += 39.0 }
+    for _ in 0..4u64 {
+        for s in spots {
+            if g.refuse(s.0, s.1) is .Some(_) { continue }
+            let kind = if g.clone_next() { bloodstream.cast.KILLER } else { bloodstream.cast.NEUTRO }
+            if g.energy < g.cell_price(kind) { break }
+            assert g.place(kind, s.0, s.1)
+        }
+        let i: u64 = 0
+        while i < g.guards.len() { if g.guards[i].spent > 0.0 { g.sell(i) } else { i += 1 } }
+    }
+    // Three paid cells for every free one, and those three are gone: no more than that has been spent.
+    let spent = 3000.0 - g.energy
+    assert g.guards.len().to_f32() * 3.0 * 50.0 * 0.24 <= spent + 50.0
+}
+
+/// The state of the dice that comes up as `s` after one more roll.
+fn unroll(s: u32) -> u32 {
+    let y = s
+    let x = y
+    for _ in 0..7u64 { x = y ^ (x << 5) }
+    y = x
+    x = y ^ (y >> 17)
+    y = x
+    for _ in 0..4u64 { x = y ^ (x << 13) }
+    x
+}
+test "no throw of the dice breaks a storm cell" {
+    for back in 0..24u64 {
+        let g = lab([bloodstream.cast.NEUTRO, bloodstream.cast.KILLER])
+        assert g.fuse(0, 1) && g.guards[0].stat.form == bloodstream.cast.CHAIN
+        for i in 0..4u64 { let _ = tank(mut g, bloodstream.cast.COCCUS, 200.0 + i.to_f32() * 12.0, 1.0e7) }
+        let s = 0xFFFF_FFFFu32
+        for _ in 0..back { s = unroll(s) }
+        g.dice.s = s
+        let _ = g.act(0, 0.0)
+        assert !g.bolts.is_empty()
+    }
+}

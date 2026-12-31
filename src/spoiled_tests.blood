@@ -1,0 +1,88 @@
+/// A run that was read back, however odd its numbers, can also be looked at and played: every screen
+/// that shows something of it draws, with the pointer on everything that explains itself.
+namespace bloodstream.app
+
+/// One frame with the pointer somewhere, drawn.
+fn glance(mut a: App, mut k: bloodstream.ink.Canvas, x: f32, y: f32, press: bool) -> u64 {
+    a.frame(bloodstream.mac.Input { x, y, inside: true, down: press, pressed: press }, 1.0 / 60.0)
+    if a.swap() { a.baked = a.g.which }
+    a.draw(mut k)
+    k.cmds.len()
+}
+fn look_around(mut a: App, mut k: bloodstream.ink.Canvas) {
+    let most: u64 = 0
+    // Over the bars at the top and the bottom, the cards at the edge, and every cell.
+    for i in 0..6u64 { most = std.num.max(most, glance(mut a, mut k, 60.0 + i.to_f32() * 235.0, 30.0, false)); most = std.num.max(most, glance(mut a, mut k, 60.0 + i.to_f32() * 235.0, 680.0, false)) }
+    for i in 0..CHIPS_MOST { if i % 3 == 0 { most = std.num.max(most, glance(mut a, mut k, chip(i).x + 9.0, chip(i).y + 9.0, false)) } }
+    for t in 0..std.num.min(a.g.guards.len(), 6) {
+        if t >= a.g.guards.len() { break }
+        a.chosen = a.g.guards[t].id
+        let s = a.sheet()
+        for n in 0..3u64 { most = std.num.max(most, glance(mut a, mut k, option_box(s, a.g.guards[t].level, n).x + 9.0, option_box(s, a.g.guards[t].level, n).y + 9.0, false)) }
+        most = std.num.max(most, glance(mut a, mut k, sell_box(s).x + 9.0, sell_box(s).y + 9.0, false))
+    }
+    a.chosen = 0u32
+    a.build = .Some(a.g.guards.len() % 8)
+    most = std.num.max(most, glance(mut a, mut k, 296.0, 275.0, false))
+    a.build = .None
+    for page in 0..PAGES { a.open_book(page); most = std.num.max(most, glance(mut a, mut k, 500.0, 300.0, false)) }
+    a.mode = PAUSE
+    most = std.num.max(most, glance(mut a, mut k, 640.0, 380.0, false))
+    a.mode = PLAY
+    assert most > 50 && most < 30000
+}
+
+/// A run in the middle, with a bit of everything, as numbers.
+fn middle(offer: bool) -> Vec<i64> {
+    let g = bloodstream.game.Game.begin(bloodstream.run.Plan.new(0, 4u32, 6), 0)
+    g.energy = 99999.0
+    for (kind, x, y) in [(0u64, 230.0f32, 230.0f32), (5, 274.0, 233.0), (3, 318.0, 236.0), (2, 700.0, 460.0), (6, 210.0, 268.0), (7, 780.0, 462.0)] { assert g.place(kind, x, y) }
+    for i in 0..3u64 { assert g.raise(i, 0) && g.raise(i, 1) }
+    assert g.fuse(0, 1) && g.raise(0, 0)
+    for c in 0..bloodstream.cast.CARDS { if c % 5 == 0 { g.known[c] = 1 } }
+    g.wave = 8
+    g.energy = 640.0
+    if offer { g.offer = [4, 21, 30] }
+    g.numbers()
+}
+
+fn haunted(seed: u32, lists: u64) {
+    let dice = bloodstream.flow.Dice.new(seed)
+    let a = App.new()
+    let k = bloodstream.ink.Canvas.new(1280, 720)
+    for _ in 0..90u64 { let _ = glance(mut a, mut k, 5.0, 400.0, false) }
+    let odd: [i64; 12] = [0, 1, 2, 3, 7, 22, 60, 99, 300, 999, 100_000, 2_147_483_647]
+    let seen: u64 = 0
+    for n in 0..lists {
+        let all = middle(n % 2 == 0)
+        for _ in 0..n % 4 {
+            let i = std.num.min((dice.roll() * all.len().to_f32()).to_u64(), all.len() - 1)
+            all[i] = odd[std.num.min((dice.roll() * 12.0).to_u64(), 11)]
+        }
+        let kept: Vec<i64> = [20261230]
+        for v in all { kept.push(v) }
+        a.kept.clear()
+        a.wake(bloodstream.saves.Body.new(), kept, 20261230, 7u32 + n.to_u32())
+        let there = !a.kept.is_empty()
+        assert there == (bloodstream.game.Game.from_numbers(all, 0) is .Some(_))
+        if !there { continue }
+        seen += 1
+        a.go(TITLE, 0, 1, FRESH)
+        for _ in 0..200u64 { if a.mode == TITLE && !a.going { break }; let _ = glance(mut a, mut k, 5.0, 400.0, false) }
+        a.enter(BACK)
+        for _ in 0..200u64 { if a.mode == PLAY && !a.going { break }; let _ = glance(mut a, mut k, 5.0, 400.0, false) }
+        assert a.mode == PLAY && a.g.state == bloodstream.game.REST && a.g.wave == all[4].to_u64()
+        look_around(mut a, mut k)
+        // The cards that were on the table still are; then the game goes on.
+        if !a.g.offer.is_empty() { a.card_age = 1.0; let _ = glance(mut a, mut k, memory(0).x + 20.0, memory(0).y + 20.0, true) }
+        let _ = a.g.leave_cards()
+        a.start()
+        for _ in 0..30u64 { let _ = glance(mut a, mut k, 640.0, 380.0, false) }
+        look_around(mut a, mut k)
+        assert a.g.energy.is_finite() && a.g.energy >= 0.0
+    }
+    assert seen > lists / 6
+}
+test "a run that comes back can be looked at from all sides, one" { haunted(31u32, 60) }
+test "a run that comes back can be looked at from all sides, two" { haunted(32u32, 60) }
+test "a run that comes back can be looked at from all sides, three" { haunted(33u32, 60) }

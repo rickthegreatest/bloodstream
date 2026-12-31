@@ -10,7 +10,7 @@ pub const PLANES: u64 = 8
 const CAP: u32 = 0
 const GLOW: u32 = 1
 const CELL: u32 = 2
-const BLOB: u32 = 3
+pub const BLOB: u32 = 3
 const BOX: u32 = 4
 const RING: u32 = 5
 const GON: u32 = 6
@@ -20,7 +20,7 @@ const ART: u32 = 9
 const RIM: u32 = 10
 const SHAPE: u32 = 11
 
-@derive(Copy) pub struct Rgb { r: f32, g: f32, b: f32 }
+@derive(Copy) @repr(C) pub struct Rgb { r: f32, g: f32, b: f32 }
 pub fn rgb(r: f32, g: f32, b: f32) -> Rgb { Rgb { r, g, b } }
 pub fn Rgb.dim(c: Rgb, k: f32) -> Rgb { Rgb { r: c.r * k, g: c.g * k, b: c.b * k } }
 pub fn Rgb.mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
@@ -28,16 +28,30 @@ pub fn Rgb.mix(a: Rgb, b: Rgb, t: f32) -> Rgb {
 }
 
 /// One tapered capsule inside a blob.
-@derive(Copy) pub struct Part { x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32 }
+@derive(Copy) @repr(C) pub struct Part { x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32 }
 pub fn dot(x: f32, y: f32, r: f32) -> Part { Part { x0: x, y0: y, r0: r, x1: x, y1: y, r1: r } }
 pub fn limb(x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32) -> Part { Part { x0, y0, r0, x1, y1, r1 } }
 
-/// How a blob is lit: body colour, edge colour, edge width, outer glow and its reach.
-@derive(Copy) pub struct Flesh { body: Rgb, rim: Rgb, alpha: f32 = 1.0, edge: f32 = 4.0, halo: f32 = 0.0, reach: f32 = 12.0, melt: f32 = 8.0 }
+/// Where wet flesh ends flat: past the place where (x, y) along this direction comes to `to`.
+@derive(Copy) pub struct Cut { x: f32, y: f32, to: f32 }
+const WHOLE: Cut = Cut { x: 0.0, y: 0.0, to: 0.0 }
+/// How a blob is lit: body colour, edge colour, edge width, outer glow and its reach. One that is
+/// `wet` is round to the eye as well: light falls on it from the upper left, and it shines. What is
+/// `clear` lets that light through, and glows on the far side. What is `joined` is one long thing,
+/// such as an arm: it does not swell where its parts meet. And it can be `cut`: into a half, or at
+/// the level of a liquid.
+@derive(Copy) pub struct Flesh { body: Rgb, rim: Rgb, alpha: f32 = 1.0, edge: f32 = 4.0, halo: f32 = 0.0, reach: f32 = 12.0, melt: f32 = 8.0, wet: f32 = 0.0, clear: f32 = 0.0, joined: bool = false, cut: Cut = WHOLE }
 
-@derive(Copy) pub struct Ripple { x: f32, y: f32, r: f32, width: f32, push: f32 }
+@derive(Copy) @repr(C) pub struct Ripple { x: f32, y: f32, r: f32, width: f32, push: f32 }
+/// A panel: shock waves roll under it, and leave what is written on it alone.
+@derive(Copy) @repr(C) pub struct Calm { left: f32, top: f32, right: f32, low: f32 }
+pub const CALMS: u64 = 16
+/// Over this distance around a panel a wave fades out. No wave pushes further than that, so none
+/// can smear the edge of a panel out over the picture.
+const FADE: f32 = 40.0
 
-@derive(Copy) struct Cmd {
+/// One shape in the list, ready to be drawn.
+@derive(Copy) @repr(C) pub struct Cmd {
     kind: u32, add: bool = false,
     x0: f32 = 0.0, y0: f32 = 0.0, r0: f32 = 0.0, x1: f32 = 0.0, y1: f32 = 0.0, r1: f32 = 0.0,
     soft: f32 = 1.0, p: f32 = 0.0, q: f32 = 0.0, s: f32 = 0.0,
@@ -47,7 +61,7 @@ pub fn limb(x0: f32, y0: f32, r0: f32, x1: f32, y1: f32, r1: f32) -> Part { Part
 }
 
 /// Whole-picture mood for one frame.
-@derive(Copy) pub struct Mood {
+@derive(Copy) @repr(C) pub struct Mood {
     beat: f32 = 0.0,
     breath: f32 = 0.0,
     pose: bloodstream.heart.Pose = bloodstream.heart.Pose {},
@@ -68,6 +82,7 @@ pub struct Canvas {
     cmds: Vec<Cmd>,
     parts: Vec<Part>,
     ripples: Vec<Ripple>,
+    calm: Vec<Calm>,
     px: Vec<f32>,
     out: Vec<u32>,
     base: Vec<f32>,
@@ -93,7 +108,7 @@ pub fn Canvas.new(w: u64, h: u64) -> Canvas requires w % 32 == 0 && h % 72 == 0 
     let eh = h / 8
     Canvas {
         w, h, scale: w.to_f32() / WIDE, strip: 24,
-        cmds: Vec.with_capacity(9000), parts: Vec.with_capacity(4000), ripples: [],
+        cmds: Vec.with_capacity(9000), parts: Vec.with_capacity(4000), ripples: [], calm: [],
         px: Vec.filled<f32>(w * h * 3, 0.0), out: Vec.filled<u32>(w * h, 0xFF00_0000u32), base: Vec.filled<f32>(w * h * PLANES, 0.0), lean: Vec.filled<f32>(w / 8 * h * 4, 0.0),
         qw, qh, quarter: Vec.filled<f32>(qw * qh * 3, 0.0), tall: Vec.filled<f32>(qw * qh * 3, 0.0), haze: Vec.filled<f32>(qw * qh * 3, 0.0),
         ew, eh, eighth: Vec.filled<f32>(ew * eh * 3, 0.0), etall: Vec.filled<f32>(ew * eh * 3, 0.0), far: Vec.filled<f32>(ew * eh * 3, 0.0),
@@ -105,6 +120,7 @@ pub fn Canvas.begin(mut c: Canvas, mood: Mood, dx: f32, dy: f32) {
     c.cmds.clear()
     c.parts.clear()
     c.ripples.clear()
+    c.calm.clear()
     c.mood = mood
     // Shakes move by whole pixels so the still picture and the shapes stay locked together.
     c.ox = (dx * c.scale).round().clamp(-40.0, 40.0).to_i64()
@@ -164,17 +180,22 @@ pub fn Canvas.blob(mut c: Canvas, parts: [Part], f: Flesh) {
     let y0: f32 = 1.0e9
     let x1: f32 = -1.0e9
     let y1: f32 = -1.0e9
+    let wet = if parts.len() > NEAR { 0.0f32 } else { f.wet }
     for p in parts {
         let q = Part { x0: (p.x0 + c.dx) * s, y0: (p.y0 + c.dy) * s, r0: p.r0 * s, x1: (p.x1 + c.dx) * s, y1: (p.y1 + c.dy) * s, r1: p.r1 * s }
-        let m = q.r0.max(q.r1)
-        x0 = x0.min(q.x0.min(q.x1) - m)
-        y0 = y0.min(q.y0.min(q.y1) - m)
-        x1 = x1.max(q.x0.max(q.x1) + m)
-        y1 = y1.max(q.y0.max(q.y1) + m)
+        // Dry flesh is shaded from top to bottom of this box, so there it stays as wide as ever.
+        let m = if wet > 0.0 { q.r0 } else { q.r0.max(q.r1) }
+        let n = if wet > 0.0 { q.r1 } else { m }
+        x0 = x0.min((q.x0 - m).min(q.x1 - n))
+        y0 = y0.min((q.y0 - m).min(q.y1 - n))
+        x1 = x1.max((q.x0 + m).max(q.x1 + n))
+        y1 = y1.max((q.y0 + m).max(q.y1 + n))
         c.parts.push(q)
     }
     let reach = (if f.halo > 0.0 { f.reach } else { 1.0 }) * s + f.melt * s * 0.25 + 1.0
-    let k = Cmd { kind: BLOB, x0: (x0 + x1) * 0.5, y0: (y0 + y1) * 0.5, r0: ((y1 - y0) * 0.5).max(1.0), soft: (f.edge * s).max(0.75), p: f.halo, q: (f.reach * s).max(1.0), s: (f.melt * s).max(0.5), c: f.body, d: f.rim, a: f.alpha, first, count: parts.len() }
+    // Wet flesh is lit from its own shape, and has these three free for where it is cut.
+    let (mx, my, mr) = if wet > 0.0 { (f.cut.x, f.cut.y, (f.cut.to + c.dx * f.cut.x + c.dy * f.cut.y) * s) } else { ((x0 + x1) * 0.5, (y0 + y1) * 0.5, ((y1 - y0) * 0.5).max(1.0)) }
+    let k = Cmd { kind: BLOB, x0: mx, y0: my, r0: mr, soft: (f.edge * s).max(0.75), p: f.halo, q: (f.reach * s).max(1.0), s: (f.melt * s).max(0.5), x1: wet, y1: f.clear, r1: if f.joined { 0.0f32 } else { 1.0f32 }, c: f.body, d: f.rim, a: f.alpha, first, count: parts.len() }
     c.push(k, x0 - reach, y0 - reach, x1 + reach, y1 + reach)
 }
 
@@ -203,7 +224,16 @@ pub fn Canvas.panel(mut c: Canvas, x: f32, y: f32, w: f32, h: f32, round: f32, t
     let s = c.scale
     let k = Cmd { kind: BOX, x0: (x + w * 0.5 + c.dx) * s, y0: (y + h * 0.5 + c.dy) * s, x1: w * 0.5 * s, y1: h * 0.5 * s, r0: round * s, c: top, d: low, a, p: border }
     c.push(k, k.x0 - k.x1 - 2.0, k.y0 - k.y1 - 2.0, k.x0 + k.x1 + 2.0, k.y0 + k.y1 + 2.0)
+    if a >= 0.4 { c.keep(Calm { left: k.x0 - k.x1, top: k.y0 - k.y1, right: k.x0 + k.x1, low: k.y0 + k.y1 }) }
 }
+/// Remembers where a panel lies. A button on a panel adds nothing.
+fn Canvas.keep(mut c: Canvas, q: Calm) {
+    let near = 4.0 * c.scale
+    for o in c.calm { if q.left > o.left - near && q.top > o.top - near && q.right < o.right + near && q.low < o.low + near { return } }
+    if c.calm.len() < CALMS { c.calm.push(q) }
+}
+/// For a page that lies over the whole picture: nothing under it bends any more.
+pub fn Canvas.flat(mut c: Canvas) { c.ripples.clear() }
 
 /// A ring; `turn` from 0 to 1 draws only that share of it, clockwise from the top.
 pub fn Canvas.ring(mut c: Canvas, x: f32, y: f32, r: f32, thick: f32, ink: Rgb, a: f32, turn: f32, light: bool) {
@@ -231,7 +261,6 @@ pub fn Canvas.glass(mut c: Canvas) {
 pub fn Canvas.rim(mut c: Canvas) {
     c.push(Cmd { kind: RIM, c: c.mood.gloss }, 0.0, 0.0, c.w.to_f32(), c.h.to_f32())
 }
-/// Covers the picture with a colour.
 /// The sculpted heart with its middle at (x, y), `r` units to its own unit. `pale` drains its
 /// colour, `ink` multiplies it and `glow` lights it from within.
 pub fn Canvas.heart(mut c: Canvas, x: f32, y: f32, r: f32, pose: bloodstream.heart.Pose, pale: f32, ink: Rgb, glow: Rgb) {
@@ -245,12 +274,16 @@ pub fn Canvas.heart(mut c: Canvas, x: f32, y: f32, r: f32, pose: bloodstream.hea
 /// Makes the next picture of the beating heart; false when all are there.
 pub fn Canvas.forge_next(mut c: Canvas) -> bool needs { std.tasks.Tasks } {
     if c.made >= c.arts.len() { return false }
-    let i = bloodstream.heart.ORDER[c.made]
-    c.arts[i] = c.forge.cast(c.base, c.w, bloodstream.heart.shape(bloodstream.heart.MOMENTS[i]))
+    c.forge_one(c.made)
     c.made += 1
     true
 }
+pub fn Canvas.forge_one(mut c: Canvas, n: u64) needs { std.tasks.Tasks } {
+    let i = bloodstream.heart.ORDER[n]
+    c.arts[i] = c.forge.cast(c.base, c.w, bloodstream.heart.shape(bloodstream.heart.MOMENTS[i]))
+}
 
+/// Covers the picture with a colour.
 pub fn Canvas.wash(mut c: Canvas, ink: Rgb, a: f32) {
     if a <= 0.002 { return }
     c.push(Cmd { kind: WASH, c: ink, a: a.min(1.0) }, 0.0, 0.0, c.w.to_f32(), c.h.to_f32())
@@ -563,6 +596,113 @@ fn row_blob(k: Cmd, parts: [Part], y: f32, w: u64, mut out: [f32], row: u64) {
     }
 }
 
+/// So many parts wet flesh can have; with more than that a blob is lit like any other.
+const NEAR: u64 = 64
+/// A blob with a surface: every part of it is as round as it is wide, and so has a side that faces
+/// the light, one that lies in the shade, and a spot that shines.
+fn row_flesh(k: Cmd, parts: [Part], y: f32, w: u64, mut out: [f32], row: u64) {
+    let steps = std.simd.f32x8.from_array(STEPS)
+    let one = sp(1.0)
+    let zero = sp(0.0)
+    let half = sp(0.5)
+    let melt = sp(k.s)
+    let imelt = sp(1.0 / k.s)
+    let quarter = sp(k.s * 0.25 * k.r1)
+    // Long bodies have many parts: each row, and each step along it, looks only at those nearby.
+    let far = (if k.p > 0.0 { k.q.max(k.s) } else { k.s }) + 2.0
+    let near: [u64; 64] = [0; 64]
+    let from: [f32; 64] = [0.0; 64]
+    let to: [f32; 64] = [0.0; 64]
+    // A part that widens has its nearest place further on: then its edge runs straight from round end to round end.
+    let ahead: [f32; 64] = [0.0; 64]
+    let many: u64 = 0
+    for i in k.first..k.first + k.count {
+        let p = parts[i]
+        if y < (p.y0 - p.r0).min(p.y1 - p.r1) - far || y > (p.y0 + p.r0).max(p.y1 + p.r1) + far { continue }
+        near[many] = i
+        from[many] = (p.x0 - p.r0).min(p.x1 - p.r1) - far - 8.0
+        to[many] = (p.x0 + p.r0).max(p.x1 + p.r1) + far
+        let long = (p.x1 - p.x0) * (p.x1 - p.x0) + (p.y1 - p.y0) * (p.y1 - p.y0)
+        if long > 0.0001 {
+            let widens = ((p.r1 - p.r0) / long.sqrt()).clamp(-0.98, 0.98)
+            ahead[many] = widens / (1.0 - widens * widens).sqrt() / long
+        }
+        many += 1
+    }
+    let x = k.left
+    while x < k.right {
+        let at = x.to_f32()
+        let px = sp(at) + steps
+        let d = sp(1.0e6)
+        // Which way is out, and how thick it is here.
+        let nx = zero
+        let ny = zero
+        let thick = one
+        let some = false
+        for n in 0..many {
+            if at < from[n] || at > to[n] { continue }
+            some = true
+            let p = parts[near[n]]
+            let ex = p.x1 - p.x0
+            let ey = p.y1 - p.y0
+            let len = ex * ex + ey * ey
+            let ax = px - sp(p.x0)
+            let ay = y - p.y0
+            let t: simd<f32, 8> = if len > 0.0001 { ((ax * sp(ex) + sp(ay * ey)) * sp(1.0 / len) + (ax * sp(ey) - sp(ay * ex)).abs() * sp(ahead[n])).clamp(0.0, 1.0) } else { zero }
+            let qx = ax - sp(ex) * t
+            let qy = sp(ay) - sp(ey) * t
+            let out_to = (qx * qx + qy * qy).sqrt().max(sp(0.001))
+            let r = sp(p.r0) + sp(p.r1 - p.r0) * t
+            let e = out_to - r
+            let share = (half + (e - d) * half * imelt).clamp(0.0, 1.0)
+            let rest = one - share
+            nx = nx * share + qx / out_to * rest
+            ny = ny * share + qy / out_to * rest
+            thick = thick * share + r * rest
+            let h = ((melt - (d - e).abs()) * imelt).max(zero)
+            d = d.min(e) - h * h * quarter
+        }
+        if !some { x += 8; continue }
+        if k.x0 != 0.0 || k.y0 != 0.0 {
+            let e = px * sp(k.x0) + sp(y * k.y0 - k.r0)
+            let share = (half + (d - e) * half * imelt).clamp(0.0, 1.0)
+            nx = nx * share + sp(k.x0) * (one - share)
+            ny = ny * share + sp(k.y0) * (one - share)
+            d = d.max(e)
+        }
+        let cov = (half - d).clamp(0.0, 1.0) * sp(k.a)
+        let depth = (zero - d).max(zero)
+        // How far the surface leans over here: flat on top, straight down at its edge.
+        let lean = (one - depth / thick.max(one)).clamp(0.0, 1.0)
+        let up = (one - lean * lean).max(zero).sqrt()
+        let side = nx * sp(-0.581) + ny * sp(-0.814)
+        let face = side * lean * sp(0.820) + up * sp(0.572)
+        let light = sp(1.0 - k.x1 * 0.66) + face.max(zero) * sp(k.x1 * 1.18)
+        // The edge catches the light where it faces it, and all but goes out behind.
+        let e = (one - depth * sp(1.0 / k.soft)).clamp(0.0, 1.0)
+        let turned = (side * half + half) * (side * half + half)
+        let rim = e * e * (sp(1.0 - k.x1 * 0.72) + turned * sp(k.x1 * 0.86)).clamp(0.0, 1.0)
+        let core = one - rim
+        let through = (zero - side).max(zero) * lean * (one - e * e * half)
+        let glow = through * through * sp(k.y1)
+        let glint = (side * lean * sp(0.516) + up * sp(0.857)).max(zero)
+        let g2 = glint * glint
+        let g4 = g2 * g2
+        let g8 = g4 * g4
+        let g16 = g8 * g8
+        let shine = g16 * g16 * g16 * sp(k.x1 * 0.80)
+        let br = (sp(k.c.r) * core + sp(k.d.r) * rim) * light + sp(k.d.r) * glow + shine
+        let bg = (sp(k.c.g) * core + sp(k.d.g) * rim) * light + sp(k.d.g) * glow + shine
+        let bb = (sp(k.c.b) * core + sp(k.d.b) * rim) * light + sp(k.d.b) * glow + shine
+        if k.p > 0.0 {
+            let f = (one - d.max(zero) * sp(1.0 / k.q)).clamp(0.0, 1.0)
+            plus(mut out, row + x, w, k.d, f * f * f * sp(k.p))
+        }
+        over(mut out, row + x, w, br, bg, bb, cov)
+        x += 8
+    }
+}
+
 fn row_box(k: Cmd, y: f32, w: u64, mut out: [f32], row: u64) {
     let steps = std.simd.f32x8.from_array(STEPS)
     let zero = sp(0.0)
@@ -831,7 +971,7 @@ fn lay_shapes(cmds: [Cmd], parts: [Part], arts: [bloodstream.heart.Art], base: [
                 CAP => row_stroke(k, fy, w, mut out, row)
                 GLOW => row_stroke(k, fy, w, mut out, row)
                 CELL => row_cell(k, fy, w, mut out, row)
-                BLOB => row_blob(k, parts, fy, w, mut out, row)
+                BLOB => if k.x1 > 0.0 { row_flesh(k, parts, fy, w, mut out, row) } else { row_blob(k, parts, fy, w, mut out, row) }
                 BOX => row_box(k, fy, w, mut out, row)
                 RING => row_ring(k, fy, w, mut out, row)
                 GON => row_gon(k, fy, w, mut out, row)
@@ -847,22 +987,31 @@ fn lay_shapes(cmds: [Cmd], parts: [Part], arts: [bloodstream.heart.Art], base: [
 
 // ---- glow --------------------------------------------------------------------------------------
 
+/// Adds up every `by` numbers (4 or 2) beside each other.
+fn fold(sums: [f32], by: u64, k: f32, floor: f32, mut out: [f32]) {
+    if by == 4 {
+        for x in 0..out.len() { let q = sums[x * 4..x * 4 + 4]; out[x] = ((q[0] + q[1] + q[2] + q[3]) * k - floor).max(0.0) }
+    } else {
+        for x in 0..out.len() { let q = sums[x * 2..x * 2 + 2]; out[x] = ((q[0] + q[1]) * k - floor).max(0.0) }
+    }
+}
 /// Shrinks a picture by `by` in both directions, keeping only what is brighter than `floor`.
 fn shrink(src: [f32], sw: u64, by: u64, floor: f32, ix: u64, dw: u64, mut out: [f32]) {
     let rows = out.len() / (dw * 3)
     let k = 1.0 / (by * by).to_f32()
+    // First whole rows are added up, eight pixels at a time, then the pixels beside each other.
+    let sums = Vec.filled<f32>(sw, 0.0)
     for j in 0..rows {
-        let y = (ix * rows + j) * by
         for ch in 0..3u64 {
-            let to = j * dw * 3 + ch * dw
-            for x in 0..dw {
-                let sum: f32 = 0.0
-                for v in 0..by {
-                    let at = (y + v) * sw * 3 + ch * sw + x * by
-                    for u in 0..by { sum += src[at + u] }
-                }
-                out[to + x] = (sum * k - floor).max(0.0)
+            let from = ((ix * rows + j) * by * 3 + ch) * sw
+            for i in 0..sw / 8 {
+                let x = i * 8
+                let sum = std.simd.f32x8.load_slice(src, from + x)
+                for v in 1..by { sum = sum + std.simd.f32x8.load_slice(src, from + v * sw * 3 + x) }
+                sum.store_slice(mut sums, x)
             }
+            let to = (j * 3 + ch) * dw
+            fold(sums, by, k, floor, mut out[to..to + dw])
         }
     }
 }
@@ -907,29 +1056,41 @@ fn blur_down(src: [f32], w: u64, h: u64, ix: u64, reach: u64, mut out: [f32]) {
 
 // ---- finishing ---------------------------------------------------------------------------------
 
+/// Adds the row between `a` and `b`, `ty` of the way down, to `line`, `by` (4 or 8) times as wide.
+fn widen(a: [f32], b: [f32], ty: f32, by: u64, k: f32, mut line: [f32]) {
+    let half = by / 2
+    let last = (a[0] + (b[0] - a[0]) * ty) * k
+    for x in 0..half { line[x] += last }
+    if by == 8 {
+        let ramp = std.simd.f32x8.from_array(STEPS) * sp(0.125)
+        for i in 1..a.len() {
+            let next = (a[i] + (b[i] - a[i]) * ty) * k
+            let o = i * 8 - 4
+            (std.simd.f32x8.load_slice(line, o) + (sp(last) + sp(next - last) * ramp)).store_slice(mut line, o)
+            last = next
+        }
+    } else {
+        let ramp = std.simd.f32x4.from_array([0.125, 0.375, 0.625, 0.875])
+        for i in 1..a.len() {
+            let next = (a[i] + (b[i] - a[i]) * ty) * k
+            let o = i * 4 - 2
+            (std.simd.f32x4.load_slice(line, o) + (std.simd.f32x4.splat(last) + std.simd.f32x4.splat(next - last) * ramp)).store_slice(mut line, o)
+            last = next
+        }
+    }
+    let n = line.len()
+    for x in n - half..n { line[x] += last }
+}
 /// Stretches one glow row by `by` (4 or 8) into `to`, smoothly.
 fn stretch(src: [f32], sw: u64, sh: u64, by: u64, y: u64, k: f32, mut to: [f32], w: u64) {
     let fy = (y.to_f32() + 0.5) / by.to_f32() - 0.5
     let y0 = fy.max(0.0).to_u64()
     let y1 = std.num.min(y0 + 1, sh - 1)
     let ty = (fy - y0.to_f32()).clamp(0.0, 1.0)
-    let inv = 1.0 / by.to_f32()
-    let half = by / 2
     for ch in 0..3u64 {
-        let a = y0 * sw * 3 + ch * sw
-        let b = y1 * sw * 3 + ch * sw
-        let last = src[a] + (src[b] - src[a]) * ty
-        let at = ch * w
-        for x in 0..half { to[at + x] += last * k }
-        for i in 1..sw {
-            let next = src[a + i] + (src[b + i] - src[a + i]) * ty
-            let step = (next - last) * inv
-            let v = last + step * 0.5
-            let o = at + half + (i - 1) * by
-            for u in 0..by { to[o + u] += (v + step * u.to_f32()) * k }
-            last = next
-        }
-        for x in 0..half { to[at + w - 1 - x] += last * k }
+        let a = (y0 * 3 + ch) * sw
+        let b = (y1 * 3 + ch) * sw
+        widen(src[a..a + sw], src[b..b + sw], ty, by, k, mut to[ch * w..(ch + 1) * w])
     }
 }
 
@@ -940,10 +1101,17 @@ fn grain_seed(y: u64, seed: u32) -> u32 {
     (n ^ (n >> 12)) | 1u32
 }
 
-fn finish(px: [f32], haze: [f32], far: [f32], c: Sizes, ripples: [Ripple], mood: Mood, ix: u64, rows: u64, mut out: [u32]) {
+/// Eight numbers of 0 to 15 out of one: `lift` moves four other bits to the top for each.
+@inline @overflow(wrap)
+fn grains(rnd: u32, lift: simd<u32, 8>) -> simd<f32, 8> { ((std.simd.u32x8.splat(rnd) * lift) >> 28).to_f32() }
+
+fn finish(px: [f32], haze: [f32], far: [f32], c: Sizes, ripples: [Ripple], calm: [Calm], mood: Mood, ix: u64, rows: u64, mut out: [u32]) {
     let w = c.w
     let n = out.len() / w
     let line = Vec.filled<f32>(w * 3, 0.0)
+    let fade = FADE * w.to_f32() / WIDE
+    let beside: Vec<Calm> = []
+    if !ripples.is_empty() { for q in calm { if q.top - fade < ((ix + 1) * rows).to_f32() && q.low + fade > (ix * rows).to_f32() { beside.push(q) } } }
     for j in 0..n {
         let y = ix * rows + j
         let from = y * w * 3
@@ -960,11 +1128,18 @@ fn finish(px: [f32], haze: [f32], far: [f32], c: Sizes, ripples: [Ripple], mood:
                 let d = (dx * dx + dy * dy).sqrt().max(1.0)
                 let f = 1.0 - (d - r.r).abs() / r.width
                 if f <= 0.0 { continue }
-                let m = f * f * r.push / d
+                let free: f32 = 1.0
+                for q in beside {
+                    let ex = (q.left - x.to_f32()).max(x.to_f32() - q.right).max(0.0)
+                    let ey = (q.top - y.to_f32()).max(y.to_f32() - q.low).max(0.0)
+                    free = free.min((ex * ex + ey * ey).sqrt() / fade)
+                }
+                if free <= 0.0 { continue }
+                let m = f * f * free * r.push / d
                 let sx = (x.to_f32() - dx * m).clamp(0.0, (w - 1).to_f32()).to_u64()
                 let sy = (y.to_f32() - dy * m).clamp(0.0, (c.h - 1).to_f32()).to_u64()
                 let at = sy * w * 3 + sx
-                let lift = 1.0 + f * 0.10
+                let lift = 1.0 + f * free * 0.10
                 line[x] = px[at] * lift
                 line[w + x] = px[at + w] * lift
                 line[w * 2 + x] = px[at + w * 2] * lift
@@ -976,6 +1151,7 @@ fn finish(px: [f32], haze: [f32], far: [f32], c: Sizes, ripples: [Ripple], mood:
         let steps = std.simd.f32x8.from_array(STEPS)
         let rnd = grain_seed(y, mood.seed)
         let exposure = sp(mood.exposure)
+        let lift = std.simd.u32x8.from_array([1u32 << 28, 1u32 << 24, 1u32 << 20, 1u32 << 16, 1u32 << 12, 1u32 << 8, 1u32 << 4, 1u32])
         for i in 0..w / 8 {
             let x = i * 8
             let vx = (sp(x.to_f32()) + steps) * sp(2.0 / w.to_f32()) - sp(1.0)
@@ -992,10 +1168,7 @@ fn finish(px: [f32], haze: [f32], far: [f32], c: Sizes, ripples: [Ripple], mood:
             rnd = rnd ^ (rnd << 13)
             rnd = rnd ^ (rnd >> 17)
             rnd = rnd ^ (rnd << 5)
-            let noise = std.simd.f32x8.from_array([
-                (rnd & 15u32).to_f32(), ((rnd >> 4) & 15u32).to_f32(), ((rnd >> 8) & 15u32).to_f32(), ((rnd >> 12) & 15u32).to_f32(),
-                ((rnd >> 16) & 15u32).to_f32(), ((rnd >> 20) & 15u32).to_f32(), ((rnd >> 24) & 15u32).to_f32(), (rnd >> 28).to_f32(),
-            ]) * sp(0.0625)
+            let noise = grains(rnd, lift) * sp(0.0625)
             let ri = (tone(r) + noise).to_u32()
             let gi = (tone(g) + noise).to_u32()
             let bi = (tone(b) + noise).to_u32()
@@ -1026,8 +1199,8 @@ fn soften(mut mid: [f32], mut to: [f32], src: [f32], w: u64, h: u64, reach: u64)
 fn down(mut to: [f32], src: [f32], w: u64, h: u64, reach: u64) needs { std.tasks.Tasks } {
     std.tasks.par_for_chunks_mut(mut to, w * 27) { ix, mut out => blur_down(src, w, h, ix, reach, mut out) }
 }
-fn develop(mut to: [u32], px: [f32], haze: [f32], far: [f32], z: Sizes, ripples: [Ripple], mood: Mood, rows: u64) needs { std.tasks.Tasks } {
-    std.tasks.par_for_chunks_mut(mut to, z.w * rows) { ix, mut out => finish(px, haze, far, z, ripples, mood, ix, rows, mut out) }
+fn develop(mut to: [u32], px: [f32], haze: [f32], far: [f32], z: Sizes, ripples: [Ripple], calm: [Calm], mood: Mood, rows: u64) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut to, z.w * rows) { ix, mut out => finish(px, haze, far, z, ripples, calm, mood, ix, rows, mut out) }
 }
 
 /// Draws the whole list and leaves finished pixels in `out`.
@@ -1049,5 +1222,5 @@ fn Canvas.print(mut c: Canvas) needs { std.tasks.Tasks } {
     soften(mut c.etall, mut c.far, c.eighth, z.ew, z.eh, 1)
     soften(mut c.etall, mut c.eighth, c.far, z.ew, z.eh, 2)
     soften(mut c.etall, mut c.far, c.eighth, z.ew, z.eh, 3)
-    develop(mut c.out, c.px, c.haze, c.far, z, c.ripples, c.mood, c.strip)
+    develop(mut c.out, c.px, c.haze, c.far, z, c.ripples, c.calm, c.mood, c.strip)
 }

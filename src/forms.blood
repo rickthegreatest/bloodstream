@@ -1,0 +1,1216 @@
+/// What the sixty fused cells look like. Each is one simple living shape that no other has: its flesh
+/// comes from one parent and its light from the other, and the nuclei of both still lie in it.
+namespace bloodstream.forms
+
+fn c(r: f32, g: f32, b: f32) -> bloodstream.ink.Rgb { bloodstream.ink.Rgb { r, g, b } }
+const TAU: f32 = 6.2831853
+const WHITE: bloodstream.ink.Rgb = bloodstream.ink.Rgb { r: 1.0, g: 1.0, b: 1.0 }
+const PIT: bloodstream.ink.Rgb = bloodstream.ink.Rgb { r: 0.035, g: 0.004, b: 0.010 }
+const GOLD: bloodstream.ink.Rgb = bloodstream.ink.Rgb { r: 1.40, g: 0.92, b: 0.22 }
+const RED: bloodstream.ink.Rgb = bloodstream.ink.Rgb { r: 1.60, g: 0.22, b: 0.12 }
+/// The colour of everything poisonous.
+pub const TOXIC: bloodstream.ink.Rgb = bloodstream.ink.Rgb { r: 0.55, g: 1.35, b: 0.15 }
+
+/// A sheet laid over a cell: `u` runs to where it looks, `v` to its right hand, both counted in the
+/// size of the cell.
+@derive(Copy) pub struct Pen { x: f32, y: f32, r: f32, c: f32, s: f32 }
+fn Pen.at(p: Pen, u: f32, v: f32) -> (f32, f32) { (p.x + (u * p.c - v * p.s) * p.r, p.y + (u * p.s + v * p.c) * p.r) }
+/// The same sheet with its middle at (u, v), turned by `a` and `f` times as large.
+fn Pen.on(p: Pen, u: f32, v: f32, a: f32, f: f32) -> Pen {
+    let (x, y) = p.at(u, v)
+    let ca = a.cos()
+    let sa = a.sin()
+    Pen { x, y, r: p.r * f, c: p.c * ca - p.s * sa, s: p.s * ca + p.c * sa }
+}
+fn Pen.dot(p: Pen, u: f32, v: f32, r: f32) -> bloodstream.ink.Part { let (x, y) = p.at(u, v); bloodstream.ink.dot(x, y, r * p.r) }
+fn Pen.limb(p: Pen, u: f32, v: f32, r: f32, e: f32, f: f32, q: f32) -> bloodstream.ink.Part {
+    let (x0, y0) = p.at(u, v)
+    let (x1, y1) = p.at(e, f)
+    bloodstream.ink.limb(x0, y0, r * p.r, x1, y1, q * p.r)
+}
+/// A cut through (u, v) that takes away whatever lies beyond it towards `a`.
+fn Pen.cut(p: Pen, u: f32, v: f32, a: f32) -> bloodstream.ink.Cut {
+    let (x, y) = p.at(u, v)
+    let q = p.on(u, v, a, 1.0)
+    bloodstream.ink.Cut { x: q.c, y: q.s, to: x * q.c + y * q.s }
+}
+/// Flesh along a row of places, each with its own width.
+fn Pen.chain(p: Pen, at: [(f32, f32, f32)]) -> Vec<bloodstream.ink.Part> {
+    let out: Vec<bloodstream.ink.Part> = []
+    for i in 1..at.len() { out.push(p.limb(at[i - 1].0, at[i - 1].1, at[i - 1].2, at[i].0, at[i].1, at[i].2)) }
+    out
+}
+/// The same, but flowing smoothly through every place.
+fn Pen.curve(p: Pen, at: [(f32, f32, f32)]) -> Vec<bloodstream.ink.Part> {
+    let all: Vec<(f32, f32, f32)> = [at[0]]
+    let last = at.len() - 1
+    for i in 0..last {
+        let a = at[if i == 0 { 0u64 } else { i - 1 }]
+        let b = at[i]
+        let e = at[i + 1]
+        let f = at[std.num.min(i + 2, last)]
+        for j in 1..=4u64 {
+            let t = j.to_f32() / 4.0
+            all.push((flow(a.0, b.0, e.0, f.0, t), flow(a.1, b.1, e.1, f.1, t), flow(a.2, b.2, e.2, f.2, t).max(0.002)))
+        }
+    }
+    p.chain(all)
+}
+fn flow(a: f32, b: f32, e: f32, f: f32, t: f32) -> f32 { 0.5 * (2.0 * b + (e - a) * t + (2.0 * a - 5.0 * b + 4.0 * e - f) * t * t + (3.0 * b - a - 3.0 * e + f) * t * t * t) }
+
+/// One cell at one moment: `top` is turned to its prey, `up` always stands upright.
+struct Cell {
+    kind: u64, top: Pen, up: Pen, r: f32,
+    t: f32, kick: f32, dim: f32, asleep: bool,
+    /// Dark flesh with light at its edge, and the plain skin of either parent.
+    flesh: bloodstream.ink.Rgb, glow: bloodstream.ink.Rgb,
+    one: (bloodstream.ink.Rgb, bloodstream.ink.Rgb), two: (bloodstream.ink.Rgb, bloodstream.ink.Rgb),
+}
+/// Every colour goes through here: a cell can be put away, or poisoned asleep.
+fn Cell.ink(s: Cell, q: bloodstream.ink.Rgb) -> bloodstream.ink.Rgb { (if s.asleep { q.mix(c(0.20, 0.28, 0.12), 0.78) } else { q }).dim(s.dim) }
+
+/// The cell itself: clear, dark inside, lit from its edge.
+fn Cell.body(s: Cell, mut k: bloodstream.ink.Canvas, parts: [bloodstream.ink.Part]) {
+    k.blob(parts, bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.30, halo: 0.08 + s.kick * 0.30, reach: s.r * 0.8, melt: s.r * 0.46, wet: 0.55, clear: 0.70 })
+}
+/// Skin, shell or anything else that has grown on it, in colours of its own.
+fn Cell.part(s: Cell, mut k: bloodstream.ink.Canvas, parts: [bloodstream.ink.Part], ink: (bloodstream.ink.Rgb, bloodstream.ink.Rgb), edge: f32, melt: f32) {
+    k.blob(parts, bloodstream.ink.Flesh { body: s.ink(ink.0), rim: s.ink(ink.1), edge: s.r * edge, melt: s.r * melt, wet: 0.55, clear: 0.25 })
+}
+/// The same flesh as the body, along one long line.
+fn Cell.tube(s: Cell, mut k: bloodstream.ink.Canvas, parts: [bloodstream.ink.Part], edge: f32) {
+    k.blob(parts, bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * edge, halo: 0.08 + s.kick * 0.30, reach: s.r * 0.8, melt: s.r * 0.16, wet: 0.55, clear: 0.60, joined: true })
+}
+fn Cell.disc(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, u: f32, v: f32, r: f32, ink: bloodstream.ink.Rgb, a: f32) { let (x, y) = p.at(u, v); k.disc(x, y, r * p.r, s.ink(ink), a) }
+fn Cell.light(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, u: f32, v: f32, r: f32, ink: bloodstream.ink.Rgb, a: f32) { let (x, y) = p.at(u, v); k.light(x, y, r * p.r, s.ink(ink), a) }
+fn Cell.ring(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, u: f32, v: f32, r: f32, w: f32, ink: bloodstream.ink.Rgb, a: f32) { let (x, y) = p.at(u, v); k.ring(x, y, r * p.r, w * p.r, s.ink(ink), a, 1.0, false) }
+/// A stroke that may run to a point: a hair, a tooth, a thorn.
+fn Cell.line(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, u: f32, v: f32, r: f32, e: f32, f: f32, q: f32, ink: bloodstream.ink.Rgb, a: f32) {
+    let (x0, y0) = p.at(u, v)
+    let (x1, y1) = p.at(e, f)
+    k.stroke(x0, y0, r * p.r, x1, y1, q * p.r, s.ink(ink), a, 0.8)
+}
+fn Cell.beam(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, u: f32, v: f32, r: f32, e: f32, f: f32, q: f32, ink: bloodstream.ink.Rgb, a: f32) {
+    let (x0, y0) = p.at(u, v)
+    let (x1, y1) = p.at(e, f)
+    k.beam(x0, y0, r * p.r, x1, y1, q * p.r, s.ink(ink), a)
+}
+/// A flat piece with sharp corners.
+fn Cell.plate(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, corners: [(f32, f32)], ink: bloodstream.ink.Rgb, a: f32) {
+    let edges: Vec<bloodstream.ink.Part> = []
+    for i in 0..corners.len() { let q = corners[i]; let e = corners[(i + 1) % corners.len()]; edges.push(p.limb(q.0, q.1, 0.0, e.0, e.1, 0.0)) }
+    k.shape(edges, s.ink(ink), a, 1.0e6, 0.0, 0.0)
+}
+/// An arm of eight joints from (u, v) along `a`: it curls up more and more towards its tip, and sways
+/// with `wave`. Gives back every joint, so that something can grow on it.
+fn Cell.arm(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, u: f32, v: f32, a: f32, len: f32, wide: f32, thin: f32, curl: f32, wave: f32, ink: (bloodstream.ink.Rgb, bloodstream.ink.Rgb)) -> Vec<(f32, f32, f32)> {
+    let at: Vec<(f32, f32, f32)> = [(u, v, wide)]
+    let x = u
+    let y = v
+    for i in 0..8u64 {
+        let f = (i.to_f32() + 0.5) / 8.0
+        let b = a + curl * f * f + 0.26 * f * (s.t * 1.5 + wave - f * 3.4).sin()
+        x += b.cos() * len / 8.0
+        y += b.sin() * len / 8.0
+        at.push((x, y, thin + (wide - thin) * (1.0 - f) * (1.0 - f * 0.25)))
+    }
+    s.rope(mut k, p.chain(at), ink, wide * 0.6)
+    at
+}
+/// A drop on its way along `a`, its tail behind it.
+fn Cell.drop(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, u: f32, v: f32, r: f32, a: f32, ink: bloodstream.ink.Rgb, alpha: f32) {
+    k.blob([p.limb(u - a.cos() * r * 2.6, v - a.sin() * r * 2.6, r * 0.10, u, v, r)], bloodstream.ink.Flesh { body: s.ink(ink.dim(0.55)), rim: s.ink(ink), edge: r * p.r * 0.7, alpha, wet: 0.8, clear: 1.0 })
+}
+/// A number between 0 and 1 that looks like chance and is the same every time.
+fn luck(n: f32) -> f32 { let x = (n * 12.9898 + 4.1414).sin() * 43758.547; x - x.floor() }
+/// Lightning from one place to another, a new stroke fourteen times a second.
+fn Cell.spark(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, u: f32, v: f32, e: f32, f: f32, w: f32, wild: f32, ink: bloodstream.ink.Rgb, a: f32) {
+    let tick = (s.t * 14.0).floor()
+    let x = u
+    let y = v
+    for i in 1..=6u64 {
+        let h = i.to_f32() / 6.0
+        let off = if i == 6 { 0.0 } else { (luck(tick + i.to_f32() * 7.3 + u * 3.1 + f * 5.7) - 0.5) * 2.0 * wild }
+        let nx = u + (e - u) * h - (f - v) * off
+        let ny = v + (f - v) * h + (e - u) * off
+        s.beam(mut k, p, x, y, w * 4.5, nx, ny, w * 4.0, ink, a * 0.50)
+        s.line(mut k, p, x, y, w * (1.12 - h * 0.62), nx, ny, w * (1.0 - h * 0.62), ink.mix(WHITE, 0.65), a)
+        x = nx
+        y = ny
+    }
+}
+/// How far something is that comes again and again, from 0 to 1.
+fn Cell.lap(s: Cell, speed: f32, shift: f32) -> f32 { let u = s.t * speed + shift; u - u.floor() }
+
+/// What one cell has inside: how a nucleus looks says whose it is.
+fn Cell.nucleus(s: Cell, mut k: bloodstream.ink.Canvas, whose: u64, p: Pen, u: f32, v: f32, q: f32) {
+    let (x, y) = p.at(u, v)
+    let r = q * p.r
+    match whose {
+        0 => k.blob([
+            bloodstream.ink.dot(x - r * 0.48, y - r * 0.24, r * 0.46), bloodstream.ink.dot(x + r * 0.10, y - r * 0.52, r * 0.40),
+            bloodstream.ink.dot(x + r * 0.50, y + r * 0.02, r * 0.44), bloodstream.ink.dot(x + r * 0.10, y + r * 0.52, r * 0.38),
+        ], bloodstream.ink.Flesh { body: s.ink(c(0.24, 0.09, 0.50)), rim: s.ink(c(0.60, 0.36, 1.02)), edge: r * 0.40, alpha: 0.92, melt: r * 0.6, wet: 0.7, clear: 0.4 })
+        1 => k.blob([bloodstream.ink.dot(x - r * 0.26, y + r * 0.22, r * 0.70), bloodstream.ink.dot(x + r * 0.34, y - r * 0.26, r * 0.58)], bloodstream.ink.Flesh { body: s.ink(c(0.34, 0.05, 0.05)), rim: s.ink(c(1.00, 0.32, 0.16)), edge: r * 0.50, alpha: 0.92, melt: r * 0.7, wet: 0.7, clear: 0.4 })
+        2 => for i in 0..5u64 {
+            let b = i.to_f32() * TAU / 5.0 + 0.5
+            k.disc(x + b.cos() * r * 0.54, y + b.sin() * r * 0.54, r * 0.24, s.ink(c(0.98, 0.80, 0.70)), 0.90)
+        }
+        3 => k.blob([bloodstream.ink.dot(x, y, r * 0.84)], bloodstream.ink.Flesh { body: s.ink(c(0.24, 0.09, 0.012)), rim: s.ink(c(1.12, 0.62, 0.12)), edge: r * 0.46, alpha: 0.92, wet: 0.7, clear: 0.4 })
+        4 => for i in 0..7u64 {
+            let b = i.to_f32() * 2.4 + 0.6
+            let l = r * 0.34 * (i.to_f32() + 0.3).sqrt()
+            k.disc(x + b.cos() * l, y + b.sin() * l, r * (0.21 + s.kick * 0.10), s.ink(c(1.10, 0.34, 0.70)), 0.92)
+        }
+        _ => k.blob([bloodstream.ink.dot(x, y, r * 0.84)], bloodstream.ink.Flesh { body: s.ink(c(0.06, 0.025, 0.28)), rim: s.ink(c(0.46, 0.36, 1.25)), edge: r * 0.42, alpha: 0.92, wet: 0.7, clear: 0.4 })
+    }
+}
+/// The nuclei of both parents, one over the other as in every cell that has just fused. They never
+/// lie side by side: that would look like a face.
+fn Cell.core(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, u: f32, v: f32, q: f32) {
+    let (a, b) = bloodstream.cast.parents(s.kind)
+    let (x, y) = p.at(u, v)
+    let flat = Pen { x, y, r: p.r * q, c: 1.0, s: 0.0 }
+    s.nucleus(mut k, a, flat, -0.33, 0.35, 0.56)
+    s.nucleus(mut k, b, flat, 0.37, -0.40, 0.47)
+}
+/// The same in a long body: one behind the other.
+fn Cell.row(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, u: f32, v: f32, e: f32, f: f32, q: f32) {
+    let (a, b) = bloodstream.cast.parents(s.kind)
+    s.nucleus(mut k, a, p, u, v, q)
+    s.nucleus(mut k, b, p, e, f, q)
+}
+
+/// An arm, a stalk or a thread, in colours of its own.
+fn Cell.rope(s: Cell, mut k: bloodstream.ink.Canvas, parts: [bloodstream.ink.Part], ink: (bloodstream.ink.Rgb, bloodstream.ink.Rgb), edge: f32) {
+    k.blob(parts, bloodstream.ink.Flesh { body: s.ink(ink.0), rim: s.ink(ink.1), edge: s.r * edge, melt: s.r * 0.12, wet: 0.55, clear: 0.25, joined: true })
+}
+/// A band all the way around it.
+fn Cell.hoop(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, l: f32, w: f32, ink: (bloodstream.ink.Rgb, bloodstream.ink.Rgb)) {
+    let r = l * p.r
+    let q = w * p.r
+    for i in 0..4u64 { let f = i.to_f32() / 3.0; k.ring(p.x, p.y, r, q * 2.0 * (1.0 - f * 0.72), s.ink(ink.1.mix(ink.0, f)), 1.0, 1.0, false) }
+    k.ring(p.x - q * 0.36, p.y - q * 0.44, r, q * 0.42, WHITE.dim(s.dim), 0.42, 1.0, false)
+}
+/// Lightning that runs all the way around it, a new stroke eleven times a second.
+fn Cell.crackle(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, l: f32, wild: f32, w: f32, shift: f32, ink: bloodstream.ink.Rgb) {
+    let tick = (s.t * 11.0 + shift).floor()
+    let n: u64 = 24
+    for i in 0..n {
+        let a = i.to_f32() * TAU / n.to_f32()
+        let b = (i + 1).to_f32() * TAU / n.to_f32()
+        let m = l + (luck(tick * 1.7 + i.to_f32() * 3.7 + shift) - 0.5) * wild
+        let q = l + (luck(tick * 1.7 + ((i + 1) % n).to_f32() * 3.7 + shift) - 0.5) * wild
+        s.beam(mut k, p, a.cos() * m, a.sin() * m, w * 4.0, b.cos() * q, b.sin() * q, w * 4.0, ink, 0.45)
+        s.line(mut k, p, a.cos() * m, a.sin() * m, w, b.cos() * q, b.sin() * q, w, ink.mix(WHITE, 0.6), 0.95)
+    }
+}
+/// A soft round body, never quite still.
+fn Cell.soft(s: Cell, p: Pen, u: f32, v: f32, r: f32) -> Vec<bloodstream.ink.Part> {
+    let out: Vec<bloodstream.ink.Part> = [p.dot(u, v, r * 0.74)]
+    for i in 0..6u64 { let a = i.to_f32() * TAU / 6.0 + 0.3 * (s.t * 0.35).sin(); let l = r * (0.46 + 0.07 * (s.t * 1.5 + i.to_f32() * 2.3).sin()); out.push(p.dot(u + a.cos() * l, v + a.sin() * l, r * (0.50 + 0.04 * (s.t * 1.9 + i.to_f32() * 1.7).cos()))) }
+    out
+}
+/// A shining ball of light and colour.
+fn Cell.bead(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, u: f32, v: f32, r: f32, ink: bloodstream.ink.Rgb) {
+    let (x, y) = p.at(u, v)
+    k.light(x, y, r * 2.6 * p.r, s.ink(ink), 0.55)
+    k.blob([bloodstream.ink.dot(x, y, r * p.r)], bloodstream.ink.Flesh { body: s.ink(ink.dim(0.62)), rim: s.ink(ink), edge: r * p.r * 0.7, wet: 0.6, clear: 0.8 })
+}
+/// A thorn: from its root straight to a point.
+fn Cell.thorn(s: Cell, mut k: bloodstream.ink.Canvas, p: Pen, u: f32, v: f32, w: f32, e: f32, f: f32, ink: (bloodstream.ink.Rgb, bloodstream.ink.Rgb)) {
+    k.blob([p.limb(u, v, w, e, f, w * 0.10)], bloodstream.ink.Flesh { body: s.ink(ink.0), rim: s.ink(ink.1), edge: w * p.r * 0.8, wet: 0.55, clear: 0.25 })
+}
+
+/// Draws a fused cell. `arms` are the tips of anything it is reaching for.
+pub fn draw(mut k: bloodstream.ink.Canvas, kind: u64, path: u64, x: f32, y: f32, size: f32, aim: f32, kick: f32, belly: f32, asleep: bool, t: f32, seed: f32, dim: f32, arms: [bloodstream.map.P]) {
+    let (a, b) = bloodstream.cast.parents(kind)
+    let (flesh, glow) = bloodstream.stage.coat(kind)
+    // It swells with what it swallows.
+    let r = size * (1.0 + belly * 0.12)
+    let ca = aim.cos()
+    let sa = aim.sin()
+    let (one, two) = (bloodstream.stage.coat(a), bloodstream.stage.coat(b))
+    let s = Cell {
+        kind, r, t: t + seed, kick, dim, asleep, flesh, glow,
+        one: (one.0.mix(one.1, 0.28), one.1), two: (two.0.mix(two.1, 0.28), two.1),
+        top: Pen { x, y, r, c: ca, s: sa }, up: Pen { x, y, r, c: 1.0, s: 0.0 },
+    }
+    // What it is pulling in hangs on an arm of its own.
+    for p in arms {
+        let dx = p.x - x
+        let dy = p.y - y
+        let mx = x + dx * 0.5 - dy * 0.12
+        let my = y + dy * 0.5 + dx * 0.12
+        k.blob([bloodstream.ink.limb(x, y, r * 0.42, mx, my, r * 0.22), bloodstream.ink.limb(mx, my, r * 0.22, p.x, p.y, r * 0.36)], bloodstream.ink.Flesh { body: s.ink(s.one.0), rim: s.ink(s.one.1), edge: r * 0.18, melt: r * 0.3 })
+    }
+    match bloodstream.cast.make(kind, path) {
+        0 => kraken(mut k, s)
+        1 => angler(mut k, s)
+        2 => glutton(mut k, s)
+        3 => devourer(mut k, s)
+        4 => net_caster(mut k, s)
+        5 => trapper(mut k, s)
+        6 => spider(mut k, s)
+        7 => man_of_war(mut k, s)
+        8 => locusts(mut k, s)
+        9 => seeker(mut k, s)
+        10 => tracer(mut k, s)
+        11 => bloodhound(mut k, s)
+        12 => geyser(mut k, s)
+        13 => acid_thrower(mut k, s)
+        14 => acid_rain(mut k, s)
+        15 => cobra(mut k, s)
+        16 => storm_cell(mut k, s)
+        17 => live_wire(mut k, s)
+        18 => tempest(mut k, s)
+        19 => thunderbolt(mut k, s)
+        20 => quicksand(mut k, s)
+        21 => sinkhole(mut k, s)
+        22 => swamp(mut k, s)
+        23 => tar_pit(mut k, s)
+        24 => trawler(mut k, s)
+        25 => harvester(mut k, s)
+        26 => collector(mut k, s)
+        27 => bounty_hunter(mut k, s)
+        28 => firecracker(mut k, s)
+        29 => detonator(mut k, s)
+        30 => stink_bomb(mut k, s)
+        31 => pufferfish(mut k, s)
+        32 => guillotine(mut k, s)
+        33 => butcher(mut k, s)
+        34 => reaper(mut k, s)
+        35 => executioner(mut k, s)
+        36 => glue_gun(mut k, s)
+        37 => graffiti(mut k, s)
+        38 => painter(mut k, s)
+        39 => tattooist(mut k, s)
+        40 => thumper(mut k, s)
+        41 => sledgehammer(mut k, s)
+        42 => tear_gas(mut k, s)
+        43 => meltdown(mut k, s)
+        44 => nail_gun(mut k, s)
+        45 => buzz_saw(mut k, s)
+        46 => harpoon(mut k, s)
+        47 => can_opener(mut k, s)
+        48 => mortar(mut k, s)
+        49 => flare_gun(mut k, s)
+        50 => hornet_nest(mut k, s)
+        51 => poison_ivy(mut k, s)
+        52 => gunslinger(mut k, s)
+        53 => spotter(mut k, s)
+        54 => sniper(mut k, s)
+        55 => headhunter(mut k, s)
+        56 => pulsar(mut k, s)
+        57 => solar_wind(mut k, s)
+        58 => big_bang(mut k, s)
+        _ => supernova(mut k, s)
+    }
+}
+
+// ---- neutrophil and macrophage -------------------------------------------------------------------
+
+/// Seven arms that all curl the same way.
+fn kraken(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, s.t * 0.12, 1.0)
+    for i in 0..7u64 {
+        let a = i.to_f32() * TAU / 7.0
+        let at = s.arm(mut k, p, a.cos() * 0.45, a.sin() * 0.45, a - 0.25, 1.16 + s.kick * 0.25, 0.23, 0.055, 1.9, i.to_f32() * 1.7, s.two)
+        s.bead(mut k, p, at[8].0, at[8].1, 0.085, s.one.1)
+    }
+    s.body(mut k, s.soft(s.up, 0.0, 0.0, 0.70))
+    s.core(mut k, s.up, 0.0, 0.0, 0.52)
+}
+/// One long feeler with a lamp on it.
+fn angler(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top
+    for i in 0..5u64 { let a = 1.65 + i.to_f32() * 0.74; let _ = s.arm(mut k, p, -0.20 + a.cos() * 0.45, a.sin() * 0.45, a, 0.72, 0.19, 0.06, 0.7 * (i.to_f32() - 2.0), i.to_f32() * 1.7, s.two) }
+    let nod = 0.12 * (s.t * 1.4).sin()
+    let rod: Vec<(f32, f32, f32)> = []
+    for i in 0..=8u64 { let f = i.to_f32() / 8.0; rod.push((0.20 + f * 1.28, -0.52 * (f * 3.1416).sin() + nod * f, 0.13 - f * 0.070)) }
+    s.part(mut k, p.chain(rod), s.one, 0.07, 0.03)
+    s.body(mut k, s.soft(p, -0.20, 0.0, 0.76))
+    s.core(mut k, p, -0.20, 0.0, 0.56)
+    s.light(mut k, p, 1.50, nod, 0.72 + s.kick * 0.8, s.one.1, 0.65 + s.kick * 0.5)
+    s.bead(mut k, p, 1.50, nod, 0.21 + s.kick * 0.05, s.one.1.mix(WHITE, 0.35))
+}
+/// A ring that is all mouth.
+fn glutton(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    let gape = 0.50 - s.kick * 0.24 + 0.02 * (s.t * 1.8).sin()
+    s.body(mut k, s.soft(p, 0.0, 0.0, 1.08))
+    let (x, y) = p.at(0.0, 0.0)
+    k.blob([bloodstream.ink.dot(x, y, (gape + 0.09) * s.r)], bloodstream.ink.Flesh { body: s.ink(PIT), rim: s.ink(s.two.1), edge: s.r * 0.16 })
+    for i in 0..13u64 { let a = i.to_f32() * TAU / 13.0 + 0.2 * (s.t * 0.7).sin(); s.thorn(mut k, p, a.cos() * (gape + 0.08), a.sin() * (gape + 0.08), 0.085, a.cos() * gape * 0.42, a.sin() * gape * 0.42, (s.two.1, s.two.1.mix(WHITE, 0.5))) }
+    let (a, b) = bloodstream.cast.parents(s.kind)
+    s.nucleus(mut k, a, p, -0.60, 0.60, 0.21)
+    s.nucleus(mut k, b, p, 0.60, -0.60, 0.195)
+}
+/// It closes around its prey.
+fn devourer(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top
+    let open = 0.78 - s.kick * 0.60 + 0.04 * (s.t * 1.7).sin()
+    s.disc(mut k, p, 0.05, 0.0, 0.58, PIT, 0.85)
+    s.light(mut k, p, 0.10, 0.0, 0.70 + s.kick * 0.7, s.one.1, 0.85)
+    s.bead(mut k, p, 0.12, 0.0, 0.15 + s.kick * 0.06, s.one.1.mix(WHITE, 0.4))
+    for m in [-1.0f32, 1.0] { for i in 0..5u64 { let a = m * (open + 0.10 + i.to_f32() * 0.33); s.thorn(mut k, p, a.cos() * 0.62, a.sin() * 0.62, 0.115, a.cos() * 0.30 + 0.02, a.sin() * 0.30, (s.two.1, s.two.1.mix(WHITE, 0.5))) } }
+    let cup: Vec<(f32, f32, f32)> = []
+    for i in 0..=12u64 { let f = i.to_f32() / 12.0; let a = open + (TAU - 2.0 * open) * f; let w = 0.20 + 0.23 * (f * 3.1416).sin(); cup.push((a.cos() * (0.92 - w * 0.40), a.sin() * (0.92 - w * 0.40), w)) }
+    s.body(mut k, p.chain(cup))
+    let (a, b) = bloodstream.cast.parents(s.kind)
+    s.nucleus(mut k, a, p, -0.72, -0.27, 0.235)
+    s.nucleus(mut k, b, p, -0.72, 0.29, 0.235)
+}
+
+// ---- neutrophil and platelet ---------------------------------------------------------------------
+
+/// It sits in the middle of its web.
+fn net_caster(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, s.t * 0.10, 1.0 + s.kick * 0.16)
+    for i in 0..9u64 {
+        let a = i.to_f32() * TAU / 9.0
+        let e = a + TAU / 9.0
+        let z = (a + e) * 0.5
+        s.line(mut k, p, a.cos() * 0.4, a.sin() * 0.4, 0.035, a.cos() * 1.52, a.sin() * 1.52, 0.030, s.two.1, 0.95)
+        for l in [0.90f32, 1.18, 1.46] {
+            let sag = l * 0.86
+            s.line(mut k, p, a.cos() * l, a.sin() * l, 0.034, z.cos() * sag, z.sin() * sag, 0.028, s.two.1, 0.95)
+            s.line(mut k, p, z.cos() * sag, z.sin() * sag, 0.028, e.cos() * l, e.sin() * l, 0.034, s.two.1, 0.95)
+        }
+        if i % 3 == 0 { s.bead(mut k, p, a.cos() * 1.52, a.sin() * 1.52, 0.115, s.one.1) }
+    }
+    s.body(mut k, s.soft(s.up, 0.0, 0.0, 0.62))
+    s.core(mut k, s.up, 0.0, 0.0, 0.50)
+}
+/// A cage around it that snaps shut.
+fn trapper(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, s.t * -0.16, 1.0)
+    let l = 1.24 - s.kick * 0.34
+    s.body(mut k, s.soft(s.up, 0.0, 0.0, 0.60))
+    s.core(mut k, s.up, 0.0, 0.0, 0.50)
+    for i in 0..10u64 { let a = i.to_f32() * TAU / 10.0; s.thorn(mut k, p, a.cos() * l, a.sin() * l, 0.13, a.cos() * (l - 0.52), a.sin() * (l - 0.52), (s.two.0, s.two.1)) }
+    s.hoop(mut k, p, l, 0.135, s.one)
+}
+/// Eight thin legs, with venom at the end of each.
+fn spider(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, -1.571, 1.0)
+    for m in [-1.0f32, 1.0] { for i in 0..4u64 {
+        let n = i.to_f32()
+        let a = [0.42f32, 1.10, 2.04, 2.72][i] + 0.05 * (s.t * 2.2 + n * 1.9 + m).sin()
+        let far = [1.62f32, 1.34, 1.34, 1.62][i] + s.kick * 0.16
+        let b = a + (1.571 - a) * 0.36
+        s.rope(mut k, p.chain([(b.cos() * 0.4, m * b.sin() * 0.4, 0.085), (b.cos() * 1.02, m * b.sin() * 1.02, 0.070), (a.cos() * far, m * a.sin() * far, 0.040)]), s.two, 0.05)
+        s.bead(mut k, p, a.cos() * far, m * a.sin() * far, 0.110, TOXIC)
+    } }
+    s.body(mut k, s.soft(s.up, 0.0, 0.0, 0.70))
+    s.core(mut k, s.up, 0.0, 0.0, 0.58)
+}
+/// A bell that drifts, with stinging threads under it.
+fn man_of_war(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    let pump = 0.05 * (s.t * 2.0).sin()
+    for i in 0..6u64 {
+        let n = i.to_f32() - 2.5
+        let len = 1.36 - n.abs() * 0.14 + s.kick * 0.25
+        let at: Vec<(f32, f32, f32)> = []
+        for j in 0..=7u64 { let f = j.to_f32() / 7.0; at.push((n * 0.27 + 0.16 * f * (s.t * 1.8 - f * 4.4 + n * 0.9).sin(), 0.04 + len * f, 0.055 - f * 0.025)) }
+        s.part(mut k, p.chain(at), s.two, 0.04, 0.02)
+        s.bead(mut k, p, at[7].0, at[7].1, 0.095, TOXIC)
+    }
+    let bell: Vec<bloodstream.ink.Part> = [p.dot(0.0, -0.34, 0.62), p.limb(-0.56, -0.12 + pump, 0.36, 0.56, -0.12 + pump, 0.36)]
+    for i in 0..5u64 { bell.push(p.dot(-0.72 + i.to_f32() * 0.36, 0.16 + pump, 0.21)) }
+    s.body(mut k, bell)
+    s.core(mut k, p, 0.0, -0.26, 0.58)
+}
+
+// ---- neutrophil and B cell -----------------------------------------------------------------------
+
+/// A cloud of antibodies that swarm around it.
+fn locusts(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    s.body(mut k, s.soft(p, 0.0, 0.0, 0.64))
+    s.core(mut k, p, 0.0, 0.0, 0.54)
+    for i in 0..11u64 {
+        let n = i.to_f32()
+        let b = n * TAU / 11.0 + s.t * 0.7 + 0.16 * (s.t * 1.3 + n * 2.1).sin()
+        let l = 1.17 + 0.26 * (s.t * 1.5 + n * 2.6).sin() + s.kick * 0.25
+        let (x, y) = p.at(b.cos() * l, b.sin() * l)
+        bloodstream.stage.why(mut k, x, y, b + 0.9 * (s.t * 1.1 + n * 1.7).sin(), s.r * 0.215, s.ink(s.two.1), 1.0)
+    }
+}
+/// An antibody that has become a cell: both its hands feel for prey.
+fn seeker(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top
+    let feel = 0.07 * (s.t * 2.6).sin() - s.kick * 0.22
+    let tail = 0.12 * (s.t * 3.0).sin()
+    let all: Vec<bloodstream.ink.Part> = p.chain([(-1.52, tail, 0.13), (-0.80, tail * 0.4, 0.19), (-0.10, 0.0, 0.34)])
+    for m in [-1.0f32, 1.0] { for q in p.chain([(-0.06, m * 0.05, 0.34), (0.52, m * (0.50 + feel * 0.4), 0.235), (1.22, m * (1.02 + feel), 0.175)]) { all.push(q) } }
+    k.blob(all, bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.17, halo: 0.08 + s.kick * 0.3, reach: s.r * 0.8, melt: s.r * 0.14, wet: 0.55, clear: 0.7 })
+    s.core(mut k, p, 0.02, 0.0, 0.44)
+    for m in [-1.0f32, 1.0] { s.bead(mut k, p, 1.30, m * (1.08 + feel), 0.185, s.two.1) }
+}
+/// Three hot comets around it.
+fn tracer(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    s.body(mut k, s.soft(p, 0.0, 0.0, 0.70))
+    s.core(mut k, p, 0.0, 0.0, 0.56)
+    for i in 0..3u64 {
+        let b = i.to_f32() * TAU / 3.0 + s.t * 1.7
+        let l = 1.20 + s.kick * 0.15
+        for n in 0..9u64 {
+            let f = 1.0 - n.to_f32() / 9.0
+            let e = b - n.to_f32() * 0.185
+            s.line(mut k, p, e.cos() * l, e.sin() * l, 0.19 * f, (e - 0.185).cos() * l, (e - 0.185).sin() * l, 0.19 * (f - 0.111), RED.mix(GOLD, 1.0 - f), 0.25 + 0.75 * f)
+        }
+        s.bead(mut k, p, b.cos() * l, b.sin() * l, 0.22, RED)
+    }
+}
+/// A flying wing with a red nose: once it has the scent, it goes straight for it.
+fn bloodhound(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top.on(s.kick * 0.24 + 0.10, 0.0, 0.0, 0.90)
+    let beat = 0.06 * (s.t * 3.4).sin() + s.kick * 0.16
+    let all: Vec<bloodstream.ink.Part> = []
+    for m in [-1.0f32, 1.0] { for q in p.chain([(1.30, 0.0, 0.07), (-0.06, m * 0.32, 0.42), (-1.22 - beat, m * (1.24 - beat), 0.05)]) { all.push(q) } }
+    k.blob(all, bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.24, halo: 0.08 + s.kick * 0.3, reach: s.r * 0.8, melt: s.r * 0.12, wet: 0.55, clear: 0.7 })
+    s.core(mut k, p, 0.06, 0.0, 0.54)
+    s.bead(mut k, p, 1.38, 0.0, 0.16, RED)
+    for m in [-1.0f32, 1.0] { s.bead(mut k, p, -1.26 - beat, m * (1.27 - beat), 0.12, RED) }
+}
+
+// ---- neutrophil and mast cell --------------------------------------------------------------------
+
+/// Three open vents, bubbling over.
+fn geyser(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    let all = s.soft(p, 0.0, 0.0, 0.74)
+    for i in 0..3u64 { let a = -1.571 + i.to_f32() * TAU / 3.0; all.push(p.limb(a.cos() * 0.40, a.sin() * 0.40, 0.30, a.cos() * 1.00, a.sin() * 1.00, 0.30)) }
+    for i in 0..3u64 {
+        let a = -1.571 + i.to_f32() * TAU / 3.0
+        for j in 0..4u64 {
+            let f = s.lap(0.65, j.to_f32() * 0.25 + i.to_f32() * 0.13)
+            let e = a + 0.45 * (j.to_f32() * 2.4 + i.to_f32()).sin() * f
+            let l = 1.05 + f * (0.62 + s.kick * 0.5)
+            s.light(mut k, p, e.cos() * l, e.sin() * l, 0.30, TOXIC, 0.6 * (1.0 - f))
+            k.blob([p.dot(e.cos() * l, e.sin() * l, 0.075 + 0.075 * f)], bloodstream.ink.Flesh { body: s.ink(TOXIC.dim(0.45)), rim: s.ink(TOXIC), edge: s.r * 0.05, alpha: ((1.0 - f) * 2.5).min(1.0), wet: 0.5, clear: 1.0 })
+        }
+    }
+    s.body(mut k, all)
+    for i in 0..3u64 {
+        let a = -1.571 + i.to_f32() * TAU / 3.0
+        let q = p.on(a.cos() * 1.14, a.sin() * 1.14, a, 1.0)
+        s.line(mut k, q, 0.0, -0.13, 0.105, 0.0, 0.13, 0.105, PIT, 1.0)
+        s.line(mut k, q, 0.02, -0.11, 0.065, 0.02, 0.11, 0.065, TOXIC, 1.0)
+    }
+    s.core(mut k, p, 0.0, 0.0, 0.56)
+}
+/// A trumpet that spits.
+fn acid_thrower(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top
+    let push = s.kick * 0.12
+    s.light(mut k, p, 1.05 + push, 0.0, 0.85 + s.kick * 0.7, TOXIC, 0.60)
+    for i in 0..6u64 { let f = s.lap(0.8, i.to_f32() / 6.0); let a = (luck(i.to_f32() * 2.3) - 0.5) * 1.2; s.drop(mut k, p, 0.98 + push + f * 0.85, a * 0.55 + a.sin() * f * 0.55, 0.115 * (1.0 - f * 0.4), a, TOXIC, ((1.0 - f) * 2.5).min(1.0) * (f * 8.0).min(1.0)) }
+    let all: Vec<(f32, f32, f32)> = []
+    for i in 0..=14u64 { let f = i.to_f32() / 14.0; all.push((-1.56 + f * (2.02 + push), 0.12 * (1.0 - f) * (s.t * 2.0).sin(), 0.05 + 0.50 * f + 0.30 * f * f * f)) }
+    // Cut off flat where its mouth is.
+    k.blob(p.chain(all), bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.24, halo: 0.08 + s.kick * 0.3, reach: s.r * 0.5, melt: s.r * 0.20, wet: 0.55, clear: 0.7, joined: true, cut: p.cut(0.80 + push, 0.0, 0.0) })
+    s.core(mut k, p, -0.06, 0.0, 0.56)
+    s.rope(mut k, [p.limb(0.84 + push, -0.86, 0.135, 0.84 + push, 0.86, 0.135)], s.two, 0.10)
+    s.line(mut k, p, 0.87 + push, -0.76, 0.062, 0.87 + push, 0.76, 0.062, TOXIC, 1.0)
+}
+/// It spins, and flings three streams of drops around.
+fn acid_rain(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, s.t * 0.8, 1.0)
+    for i in 0..3u64 { for j in 0..6u64 {
+        let f = (j.to_f32() + s.lap(1.6, 0.0)) / 6.0
+        let a = i.to_f32() * TAU / 3.0 - f * 1.55
+        let l = 0.62 + f * 1.05 + s.kick * 0.15 * f
+        s.light(mut k, p, a.cos() * l, a.sin() * l, 0.34 * (1.0 - f * 0.5), TOXIC, 0.5 * (1.0 - f))
+        s.drop(mut k, p, a.cos() * l, a.sin() * l, 0.155 - f * 0.085, a - 1.0, TOXIC, ((1.0 - f) * 3.0).min(1.0))
+    } }
+    s.body(mut k, s.soft(s.up, 0.0, 0.0, 0.74))
+    s.core(mut k, s.up, 0.0, 0.0, 0.58)
+}
+/// Its tail lies once around it, and the end of it strikes.
+fn cobra(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top
+    let dart = s.kick * 0.34 + 0.05 * (s.t * 1.8).sin()
+    let coil: Vec<(f32, f32, f32)> = []
+    for i in 0..=40u64 { let f = i.to_f32() / 40.0; let a = -1.571 - TAU * 1.02 * (1.0 - f); let l = 0.46 + f.sqrt() * 0.60; coil.push((a.cos() * l, a.sin() * l, 0.13 + f * 0.055)) }
+    for i in 1..=7u64 { let f = i.to_f32() / 7.0; coil.push((f * (1.52 + dart), -1.06 + 0.46 * f * f, 0.185 - 0.115 * f * f)) }
+    s.tube(mut k, p.chain(coil), 0.13)
+    s.body(mut k, s.soft(p, 0.0, 0.0, 0.60))
+    s.core(mut k, p, 0.0, 0.0, 0.52)
+    s.bead(mut k, p, 1.60 + dart, -0.58, 0.125, TOXIC)
+}
+
+// ---- neutrophil and killer cell ------------------------------------------------------------------
+
+/// A cell inside a ring of lightning.
+fn storm_cell(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    let l = 1.24 + s.kick * 0.25
+    s.crackle(mut k, p, l, 0.34, 0.034, 0.0, s.two.1)
+    for i in 0..4u64 { let a = i.to_f32() * TAU / 4.0 + (s.t * 1.4).floor() * 0.7; s.spark(mut k, p, a.cos() * 0.58, a.sin() * 0.58, (a + 0.3).cos() * l, (a + 0.3).sin() * l, 0.030, 0.22, s.two.1, 0.95) }
+    s.body(mut k, s.soft(p, 0.0, 0.0, 0.66))
+    s.core(mut k, p, 0.0, 0.0, 0.56)
+}
+/// Two halves with nothing but current between them.
+fn live_wire(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top.on(0.0, 0.0, 0.08 * (s.t * 1.1).sin(), 1.0)
+    let far = 0.98 + 0.04 * (s.t * 1.9).sin() + s.kick * 0.16
+    s.light(mut k, p, 0.0, 0.0, 0.70 + s.kick * 0.6, s.one.1, 0.30)
+    for i in 0..3u64 { let v = (i.to_f32() - 1.0) * 0.24; s.spark(mut k, p, -far + 0.40, v, far - 0.40, v * 0.6, 0.030 + s.kick * 0.02, 0.20, s.one.1, 0.9) }
+    let (a, b) = bloodstream.cast.parents(s.kind)
+    for m in [-1.0f32, 1.0] {
+        s.body(mut k, s.soft(p, m * far, 0.0, 0.58))
+        s.nucleus(mut k, if m < 0.0 { a } else { b }, p, m * (far + 0.02), 0.0, 0.28)
+    }
+}
+/// Two arms that whirl around its eye.
+fn tempest(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, s.t * 1.7, 1.0 + s.kick * 0.10)
+    for m in 0..2u64 {
+        let at: Vec<(f32, f32, f32)> = []
+        for i in 0..=24u64 { let f = i.to_f32() / 24.0; let a = m.to_f32() * 3.1416 - f * 2.7; let l = 0.42 + f * 1.16; at.push((a.cos() * l, a.sin() * l, 0.02 + 0.34 * (1.0 - f).sqrt() * (1.0 - f * 0.55))) }
+        s.tube(mut k, p.chain(at), 0.20)
+        s.bead(mut k, p, at[24].0, at[24].1, 0.075, WHITE.mix(s.two.1, 0.35))
+    }
+    s.body(mut k, s.soft(s.up, 0.0, 0.0, 0.68))
+    s.core(mut k, s.up, 0.0, 0.0, 0.56)
+}
+/// The shape of the stroke itself.
+fn thunderbolt(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, 0.18 + 0.05 * (s.t * 1.2).sin(), 1.0 + s.kick * 0.10)
+    let tip = 1.52
+    for m in [-1.0f32, 1.0] { for i in 0..2u64 {
+        let a = m * 1.571 + (luck((s.t * 14.0).floor() + i.to_f32() * 5.0 + m) - 0.5) * 2.4
+        let l = 0.40 + s.kick * 0.6
+        s.spark(mut k, p, -m * 0.46, m * tip, -m * 0.46 + a.cos() * l, m * tip + a.sin() * l, 0.024, 0.28, s.one.1, 0.9)
+    } }
+    k.blob(p.chain([(0.46, -tip, 0.03), (-0.36, 0.13, 0.29), (0.36, -0.13, 0.29), (-0.46, tip, 0.03)]), bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.18, halo: 0.12 + s.kick * 0.35, reach: s.r * 0.9, melt: s.r * 0.12, wet: 0.55, clear: 0.6 })
+    s.row(mut k, p, -0.24, 0.05, 0.24, -0.05, 0.215)
+}
+
+// ---- macrophage and platelet ---------------------------------------------------------------------
+
+/// Grains that run towards it from all sides.
+fn quicksand(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    for i in 0..6u64 { for j in 0..7u64 {
+        let f = (j.to_f32() + s.lap(0.9, 0.0)) / 7.0
+        let a = i.to_f32() * TAU / 6.0 + f * 2.3 + s.t * 0.10
+        let l = 1.62 - f * 1.06
+        let r = 0.055 + 0.065 * f
+        k.blob([p.dot(a.cos() * l, a.sin() * l, r)], bloodstream.ink.Flesh { body: s.ink(s.two.1.mix(s.one.1, 0.45).dim(0.6)), rim: s.ink(s.two.1.mix(s.one.1, 0.45)), edge: s.r * r * 0.8, alpha: (f * 5.0).min(1.0), wet: 0.5, clear: 0.3 })
+    } }
+    s.body(mut k, s.soft(p, 0.0, 0.0, 0.62))
+    s.core(mut k, p, 0.0, 0.0, 0.54)
+}
+/// Everything around it slides into its middle.
+fn sinkhole(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    let ring: Vec<bloodstream.ink.Part> = [p.dot(0.0, 0.0, 0.72)]
+    for i in 0..10u64 { let a = i.to_f32() * TAU / 10.0; ring.push(p.dot(a.cos() * 0.80, a.sin() * 0.80, 0.38 + 0.02 * (s.t * 1.8 + i.to_f32() * 2.0).sin())) }
+    s.body(mut k, ring)
+    let (x, y) = p.at(0.0, 0.0)
+    let hole = 0.46 + s.kick * 0.12
+    k.blob([bloodstream.ink.dot(x, y, hole * s.r)], bloodstream.ink.Flesh { body: s.ink(PIT.dim(0.4)), rim: s.ink(s.flesh.dim(0.45)), edge: s.r * 0.22 })
+    for i in 0..6u64 {
+        let a = i.to_f32() * TAU / 6.0 + s.t * 0.9
+        let at: Vec<(f32, f32, f32)> = []
+        for j in 0..=10u64 { let f = j.to_f32() / 10.0; let b = a + f * 2.0; let l = 0.90 - f * 0.76; at.push((b.cos() * l, b.sin() * l, 0.010 + 0.050 * (f * 3.1416).sin())) }
+        s.rope(mut k, p.chain(at), (s.two.1.dim(0.8), s.two.1), 0.03)
+    }
+    let (a, b) = bloodstream.cast.parents(s.kind)
+    s.nucleus(mut k, a, p, -0.60, 0.60, 0.205)
+    s.nucleus(mut k, b, p, 0.60, -0.60, 0.205)
+}
+/// An amoeba: it flows wherever it likes, and gas bubbles up through it.
+fn swamp(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    let all: Vec<bloodstream.ink.Part> = [p.dot(0.0, 0.0, 0.66)]
+    for i in 0..6u64 {
+        let n = i.to_f32()
+        let a = n * TAU / 6.0 + 0.45 * (luck(n * 2.1) - 0.5) + 0.08 * (s.t * 0.7 + n).sin()
+        let l = [1.34f32, 0.66, 1.08, 0.60, 1.26, 0.84][i] + 0.10 * (s.t * 0.9 + n * 1.9).sin() + s.kick * 0.12
+        all.push(p.limb(a.cos() * 0.3, a.sin() * 0.3, 0.36, a.cos() * l, a.sin() * l, 0.21 + 0.09 * (i % 2).to_f32()))
+    }
+    s.body(mut k, all)
+    s.core(mut k, p, 0.0, 0.0, 0.52)
+    for i in 0..6u64 {
+        let n = i.to_f32()
+        let f = s.lap(0.42, n * 0.37)
+        let a = n * TAU / 6.0 + 0.45 * (luck(n * 2.1) - 0.5)
+        let l = 0.86 - 0.22 * (i % 2).to_f32()
+        s.light(mut k, p, a.cos() * l, a.sin() * l, 0.30, TOXIC, 0.45 * (1.0 - f) * (f * 7.0).min(1.0))
+        s.ring(mut k, p, a.cos() * l, a.sin() * l, 0.05 + 0.13 * f, 0.045 * (1.0 - f * 0.6), TOXIC, ((1.0 - f) * 3.0).min(1.0) * (f * 7.0).min(1.0))
+    }
+}
+/// A heavy black splash.
+fn tar_pit(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    let all = s.soft(p, 0.0, 0.0, 0.70)
+    for i in 0..9u64 {
+        let n = i.to_f32()
+        let a = n * TAU / 9.0 + 0.34 * (luck(n * 3.3) - 0.5)
+        let l = 1.04 + 0.44 * luck(n * 1.9 + 0.6) + 0.04 * (s.t * 1.1 + n * 1.7).sin() + s.kick * 0.18
+        all.push(p.limb(a.cos() * 0.45, a.sin() * 0.45, 0.20, a.cos() * l, a.sin() * l, 0.045))
+        all.push(p.dot(a.cos() * l, a.sin() * l, 0.10 + 0.10 * luck(n * 4.3)))
+    }
+    k.blob(all, bloodstream.ink.Flesh { body: s.ink(c(0.055, 0.020, 0.022)), rim: s.ink(s.glow.dim(0.85)), edge: s.r * 0.13, halo: 0.08 + s.kick * 0.3, reach: s.r * 0.8, melt: s.r * 0.22, wet: 0.9, clear: 0.2 })
+    for i in 0..5u64 {
+        let n = i.to_f32()
+        let f = s.lap(0.36, n * 0.41)
+        let a = n * TAU / 5.0 + 0.9
+        s.ring(mut k, p, a.cos() * 0.60, a.sin() * 0.60, 0.04 + 0.11 * f, 0.040 * (1.0 - f * 0.6), TOXIC, ((1.0 - f) * 3.0).min(1.0) * (f * 7.0).min(1.0))
+    }
+    s.core(mut k, p, 0.0, 0.0, 0.54)
+}
+
+// ---- macrophage and B cell -----------------------------------------------------------------------
+
+/// A collar of fine rods with a whip in it, which drives all that floats by into its mouth.
+fn trawler(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top
+    let far = 1.42 + s.kick * 0.10
+    let wide = 0.96 + 0.05 * (s.t * 1.6).sin() - s.kick * 0.22
+    s.plate(mut k, p, [(0.0, -0.36), (far, -wide), (far, wide), (0.0, 0.36)], s.two.1.dim(0.85), 0.34)
+    for front in [false, true] {
+        for i in 0..11u64 {
+            let b = i.to_f32() * TAU / 11.0 + 0.2
+            if (b.cos() > 0.0) == front { s.line(mut k, p, 0.0 + b.cos() * 0.05, b.sin() * 0.36, 0.040, far + b.cos() * 0.15, b.sin() * wide, 0.026, s.two.1.dim(if front { 1.0f32 } else { 0.62f32 }), 1.0) }
+        }
+        let rim: Vec<(f32, f32, f32)> = []
+        for i in 0..=8u64 { let b = i.to_f32() * 3.1416 / 8.0 - 1.571 + (if front { 0.0f32 } else { 3.1416f32 }); rim.push((far + b.cos() * 0.15, b.sin() * wide, 0.052)) }
+        s.rope(mut k, p.chain(rim), if front { s.two } else { (s.two.0.dim(0.6), s.two.1.dim(0.62)) }, 0.04)
+        if !front {
+            // What it has caught slides down, and the whip beats.
+            for i in 0..5u64 { let f = s.lap(0.55 + s.kick * 0.2, i.to_f32() * 0.2); s.bead(mut k, p, 1.95 - f * 1.75, (luck(i.to_f32() * 1.9) - 0.5) * 1.5 * (1.0 - f * 0.85), 0.095 * (f * 6.0).min(1.0), GOLD) }
+            let whip: Vec<(f32, f32, f32)> = []
+            for i in 0..=10u64 { let f = i.to_f32() / 10.0; whip.push((0.05 + f * 2.05, 0.24 * f * (s.t * 7.0 - f * 6.0).sin(), 0.052 - f * 0.036)) }
+            s.rope(mut k, p.chain(whip), (s.one.0, s.one.1), 0.04)
+        }
+    }
+    s.tube(mut k, p.curve([(-1.02, 0.0, 0.50), (-0.66, 0.0, 0.64), (-0.26, 0.0, 0.50), (0.04, 0.0, 0.36)]), 0.26)
+    s.core(mut k, p, -0.66, 0.0, 0.56)
+}
+/// It fills up with gold.
+fn harvester(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    s.body(mut k, s.soft(p, 0.0, 0.0, 1.08))
+    let tilt = 0.16 * (s.t * 1.7).sin()
+    let full = 0.02 - s.kick * 0.22
+    k.blob(s.soft(p, 0.0, 0.0, 0.90), bloodstream.ink.Flesh { body: s.ink(c(1.00, 0.50, 0.03)), rim: s.ink(GOLD), edge: s.r * 0.24, melt: s.r * 0.40, wet: 0.7, clear: 0.9, cut: p.cut(0.0, full, -1.571 + tilt) })
+    s.beam(mut k, p.on(0.0, full, tilt, 1.0), -0.80, 0.02, 0.05, 0.80, 0.02, 0.05, GOLD.mix(WHITE, 0.4), 0.75)
+    for i in 0..7u64 { let n = i.to_f32(); let f = s.lap(0.32, n / 7.0); s.disc(mut k, p, (luck(n * 2.3) - 0.5) * 1.25 * (1.0 - 0.45 * (1.0 - f)), 0.82 - f * 0.76, 0.040 + 0.045 * luck(n * 1.1), GOLD.mix(WHITE, 0.55), 0.85 * (f * 5.0).min(1.0) * ((1.0 - f) * 6.0).min(1.0)) }
+    s.core(mut k, p, 0.0, 0.04 + 0.03 * (s.t * 1.7).cos(), 0.68)
+}
+/// Everything it has taken circles around it.
+fn collector(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, -0.36, 1.0)
+    for front in [false, true] {
+        if front { s.body(mut k, s.soft(s.up, 0.0, 0.0, 0.76)); s.core(mut k, s.up, 0.0, -0.10, 0.54) }
+        for i in 0..22u64 {
+            let b = i.to_f32() * TAU / 22.0 + s.t * 0.75
+            if (b.sin() > 0.0) == front {
+                let near = 1.0 + b.sin() * 0.24
+                let l = 1.52 + s.kick * 0.16
+                s.bead(mut k, p, b.cos() * l, b.sin() * 0.46, 0.082 * near, if i % 11 == 0 { RED } else { GOLD })
+            }
+        }
+    }
+}
+/// The star that goes with the job.
+fn bounty_hunter(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, -1.571 + 0.12 * (s.t * 0.9).sin() + s.kick * 0.63, 1.0)
+    let all: Vec<bloodstream.ink.Part> = [p.dot(0.0, 0.0, 0.54)]
+    for i in 0..5u64 { let a = i.to_f32() * TAU / 5.0; all.push(p.limb(a.cos() * 0.10, a.sin() * 0.10, 0.44, a.cos() * 1.22, a.sin() * 1.22, 0.05)) }
+    k.blob(all, bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.22, halo: 0.10 + s.kick * 0.3, reach: s.r * 0.8, melt: s.r * 0.16, wet: 0.55, clear: 0.7 })
+    for i in 0..5u64 { let a = i.to_f32() * TAU / 5.0; s.bead(mut k, p, a.cos() * 1.30, a.sin() * 1.30, 0.155, if i == 0 { RED } else { GOLD }) }
+    s.core(mut k, s.up, 0.0, 0.02, 0.50)
+}
+
+// ---- macrophage and mast cell --------------------------------------------------------------------
+
+/// A string of bangers with a burning fuse.
+fn firecracker(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top
+    let at: Vec<(f32, f32)> = []
+    for i in 0..5u64 { let u = -1.12 + i.to_f32() * 0.54; at.push((u, 0.20 * (u * 2.6 + 0.4 + 0.3 * (s.t * 0.9).sin()).sin())) }
+    let (u, v) = at[4]
+    let e = (u + 0.56, v - 0.22)
+    s.rope(mut k, p.chain([(u, v, 0.075), (u + 0.36, v + 0.02, 0.055), (e.0, e.1, 0.045)]), s.two, 0.04)
+    let all: Vec<bloodstream.ink.Part> = []
+    for i in 0..5u64 { all.push(p.dot(at[i].0, at[i].1, 0.355 + 0.025 * (s.t * 2.4 - i.to_f32() * 1.1).sin() + s.kick * 0.03)) }
+    k.blob(all, bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.20, halo: 0.10 + s.kick * 0.4, reach: s.r * 0.8, melt: s.r * 0.10, wet: 0.6, clear: 0.7 })
+    s.row(mut k, p, at[1].0, at[1].1, at[3].0, at[3].1, 0.215)
+    let hot = 0.75 + 0.25 * luck((s.t * 18.0).floor())
+    s.light(mut k, p, e.0, e.1, (0.62 + s.kick * 0.6) * hot, GOLD, 1.0)
+    for i in 0..6u64 { let a = i.to_f32() * TAU / 6.0 + (s.t * 18.0).floor() * 0.9; let l = 0.20 + 0.22 * luck((s.t * 18.0).floor() + i.to_f32() * 3.0); s.line(mut k, p, e.0, e.1, 0.035, e.0 + a.cos() * l, e.1 + a.sin() * l, 0.006, GOLD.mix(WHITE, 0.4), 1.0) }
+    s.disc(mut k, p, e.0, e.1, 0.085, WHITE, 1.0)
+}
+/// A capsule whose charge ticks away.
+fn detonator(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top
+    let beat = s.lap(1.3, 0.0)
+    let hot = (1.0 - beat) * (1.0 - beat) * (beat * 9.0).min(1.0)
+    let far = 0.66 + s.kick * 0.14
+    k.blob([p.limb(-far, 0.0, 0.60, far, 0.0, 0.60)], bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.26, halo: 0.10 + s.kick * 0.4, reach: s.r * 0.9, melt: s.r * 0.1, wet: 0.6, clear: 0.7 })
+    s.row(mut k, p, -0.74, 0.0, 0.74, 0.0, 0.27)
+    for u in [-0.24f32, 0.24] { s.line(mut k, p, u, -0.56, 0.060, u, 0.56, 0.060, s.two.1, 1.0) }
+    s.line(mut k, p, 0.0, -0.44, 0.155, 0.0, 0.44, 0.155, PIT, 1.0)
+    s.light(mut k, p, 0.0, 0.0, 0.70 + 0.5 * hot + s.kick * 0.6, RED, 0.35 + 0.65 * hot)
+    s.line(mut k, p, 0.0, -0.42, 0.095, 0.0, 0.42, 0.095, RED.mix(GOLD, hot * 0.7), 0.35 + 0.65 * hot)
+}
+/// It hides in its own cloud.
+fn stink_bomb(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    let puffs: Vec<bloodstream.ink.Part> = [p.dot(0.0, 0.0, 0.86)]
+    for i in 0..11u64 {
+        let n = i.to_f32()
+        let a = n * 2.40 + s.t * 0.14
+        let l = 0.72 + 0.50 * luck(n * 1.9 + 0.3) + 0.08 * (s.t * 0.9 + n * 2.1).sin() + s.kick * 0.20
+        puffs.push(p.dot(a.cos() * l * 1.10, a.sin() * l * 0.92, 0.30 + 0.20 * luck(n * 3.7) + 0.03 * (s.t * 1.2 + n * 1.3).sin()))
+    }
+    k.blob(puffs, bloodstream.ink.Flesh { body: s.ink(TOXIC.dim(0.16)), rim: s.ink(TOXIC.dim(0.72)), edge: s.r * 0.52, alpha: 0.72, halo: 0.20 + s.kick * 0.4, reach: s.r * 0.6, melt: s.r * 0.26, wet: 0.45, clear: 0.8 })
+    for i in 0..4u64 { let n = i.to_f32(); let f = s.lap(0.28, n * 0.25); let a = n * 1.9 - 0.8; let l = 1.10 + 0.72 * f; k.blob([p.dot(a.cos() * l, a.sin() * l - 0.25 * f, 0.10 + 0.11 * f)], bloodstream.ink.Flesh { body: s.ink(TOXIC.dim(0.25)), rim: s.ink(TOXIC.dim(0.8)), edge: s.r * 0.12, alpha: 0.7 * (1.0 - f) * (f * 6.0).min(1.0), wet: 0.45, clear: 0.8 }) }
+    s.body(mut k, s.soft(p, 0.0, 0.0, 0.62))
+    s.core(mut k, p, 0.0, 0.0, 0.52)
+}
+/// All spines, and it blows itself up.
+fn pufferfish(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    let big = 0.80 + s.kick * 0.24 + 0.035 * (s.t * 1.7).sin()
+    for i in 0..18u64 {
+        let a = i.to_f32() * TAU / 18.0
+        let l = big + (if i % 2 == 0 { 0.62f32 } else { 0.44f32 }) + s.kick * 0.10
+        s.thorn(mut k, p, a.cos() * big * 0.86, a.sin() * big * 0.86, 0.105, a.cos() * l, a.sin() * l, (s.two.0, s.two.1))
+        if i % 2 == 0 { s.bead(mut k, p, a.cos() * l, a.sin() * l, 0.050, TOXIC) }
+    }
+    s.body(mut k, s.soft(p, 0.0, 0.0, big))
+    s.core(mut k, p, 0.0, 0.0, 0.62)
+}
+
+// ---- macrophage and killer cell ------------------------------------------------------------------
+
+/// Two halves that slam together.
+fn guillotine(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top
+    let gap = 0.13 * (1.0 - s.kick)
+    let slide = 0.20 * (1.0 - s.kick) * (0.85 + 0.15 * (s.t * 1.2).sin())
+    s.beam(mut k, p, -1.45, 0.0, 0.10, 1.45, 0.0, 0.10, s.two.1, 0.55 + s.kick * 0.45)
+    for m in [-1.0f32, 1.0] { s.line(mut k, p, 0.0, 0.0, 0.040 + s.kick * 0.03, m * 1.62, 0.0, 0.006, s.two.1.mix(WHITE, 0.7), 1.0) }
+    let (a, b) = bloodstream.cast.parents(s.kind)
+    for m in [-1.0f32, 1.0] {
+        k.blob([p.dot(m * slide, m * gap, 1.10)], bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.25, halo: 0.06 + s.kick * 0.3, reach: s.r * 0.5, melt: s.r * 0.14, wet: 0.6, clear: 0.7, cut: p.cut(0.0, m * gap, -m * 1.571) })
+        s.nucleus(mut k, if m < 0.0 { a } else { b }, p, m * slide, m * (gap + 0.48), 0.27)
+    }
+}
+/// A cleaver: a spine that runs on into the grip, and under it a broad blade of steel.
+fn butcher(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top.on(-0.62, 0.94, 0.05 * (s.t * 1.6).sin() - 0.10 + s.kick * 0.66, 0.86)
+    let steel = s.two.1.mix(WHITE, 0.45)
+    s.light(mut k, p, 1.00, -1.55, 1.25, s.two.1, 0.35)
+    s.plate(mut k, p, [(0.0, -2.62), (1.34, -2.62), (1.50, -2.48), (1.50, -0.64), (1.36, -0.50), (0.0, -0.50)], steel.dim(0.30), 1.0)
+    s.plate(mut k, p, [(0.62, -2.62), (1.34, -2.62), (1.50, -2.48), (1.50, -0.64), (1.36, -0.50), (0.62, -0.50)], steel.dim(0.46), 1.0)
+    s.plate(mut k, p, [(1.18, -2.62), (1.34, -2.62), (1.50, -2.48), (1.50, -0.64), (1.36, -0.50), (1.18, -0.50)], WHITE.dim(1.10), 1.0)
+    s.disc(mut k, p, 0.58, -2.36, 0.115, PIT, 0.95)
+    s.tube(mut k, p.chain([(0.0, -2.36, 0.33), (0.0, -0.66, 0.33), (0.0, -0.30, 0.17), (0.0, 0.10, 0.155), (0.0, 0.36, 0.21)]), 0.18)
+    s.row(mut k, p, 0.01, -1.02, 0.01, -1.86, 0.25)
+}
+/// A sickle.
+fn reaper(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top.on(0.10, 0.0, 0.42 * (0.5 - s.kick * 2.4) + 0.05 * (s.t * 1.3).sin(), 1.0)
+    let at: Vec<(f32, f32, f32)> = []
+    let edge: Vec<(f32, f32, f32)> = []
+    for i in 0..=36u64 {
+        let f = i.to_f32() / 36.0
+        let a = 1.75 + f * 3.95
+        let w = 0.03 + 0.33 * (f * 3.1416).sin().max(0.0).sqrt() * (1.0 - f * 0.45)
+        at.push((a.cos() * 0.98, a.sin() * 0.98, w))
+        edge.push((a.cos() * (0.98 - w * 0.93), a.sin() * (0.98 - w * 0.93), 0.012 + w * 0.13))
+    }
+    s.tube(mut k, p.chain(at), 0.18)
+    s.rope(mut k, p.chain(edge), (s.two.1.mix(WHITE, 0.5), WHITE), 0.04)
+    let (a, b) = bloodstream.cast.parents(s.kind)
+    s.nucleus(mut k, a, p, at[13].0, at[13].1, 0.20)
+    s.nucleus(mut k, b, p, at[20].0, at[20].1, 0.185)
+}
+/// A double axe that turns around its middle.
+fn executioner(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top.on(0.0, 0.0, 0.16 * (s.t * 0.9).sin() + s.kick * 1.571, 1.0)
+    let all: Vec<bloodstream.ink.Part> = [p.dot(0.0, 0.0, 0.20)]
+    for m in [-1.0f32, 1.0] {
+        all.push(p.limb(0.0, 0.0, 0.18, 0.0, m * 0.62, 0.42))
+        for i in 0..4u64 { let a = m * 1.571 + (i.to_f32() - 2.0) * 0.40; let b = a + 0.40; all.push(p.limb(a.cos() * 1.08, a.sin() * 1.08, 0.16, b.cos() * 1.08, b.sin() * 1.08, 0.16)); all.push(p.limb(0.0, m * 0.55, 0.30, (a + 0.2).cos() * 0.92, (a + 0.2).sin() * 0.92, 0.24)) }
+    }
+    k.blob(all, bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.22, halo: 0.08 + s.kick * 0.3, reach: s.r * 0.8, melt: s.r * 0.16, wet: 0.55, clear: 0.7 })
+    let (a, b) = bloodstream.cast.parents(s.kind)
+    for m in [-1.0f32, 1.0] {
+        let at: Vec<(f32, f32, f32)> = []
+        for i in 0..=14u64 { let f = i.to_f32() / 7.0 - 1.0; let e = m * 1.571 + f * 0.95; at.push((e.cos() * 1.30, e.sin() * 1.30, 0.010 + 0.070 * (1.0 - f * f))) }
+        s.rope(mut k, p.chain(at), (s.two.1.mix(WHITE, 0.5), WHITE), 0.04)
+        s.nucleus(mut k, if m < 0.0 { a } else { b }, p, 0.0, m * 0.76, 0.27)
+    }
+}
+
+// ---- platelet and B cell -------------------------------------------------------------------------
+
+/// A bottle with a drop at its mouth.
+fn glue_gun(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top
+    let press = s.kick * 0.10 + 0.02 * (s.t * 1.8).sin()
+    let f = 0.5 + 0.5 * (s.t * 2.3).sin()
+    let glue = (s.two.1.dim(0.60), s.two.1)
+    // Glue comes in threads.
+    s.rope(mut k, p.chain([(1.00, 0.0, 0.11), (1.34, 0.02, 0.075 - f * 0.035), (1.56 + f * 0.30, 0.10 * f, 0.13 + 0.06 * f)]), glue, 0.10)
+    let at: Vec<(f32, f32, f32)> = []
+    for i in 0..=14u64 {
+        let u = -0.88 + i.to_f32() * 0.133
+        let h = ((u + 0.15) / 0.62).clamp(0.0, 1.0)
+        at.push((u, 0.0, 0.68 - press - (0.47 - press) * h * h * (3.0 - 2.0 * h)))
+    }
+    k.blob(p.chain(at), bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.22, halo: 0.08 + s.kick * 0.3, reach: s.r * 0.8, melt: s.r * 0.30, wet: 0.6, clear: 0.8, joined: true })
+    s.rope(mut k, [p.limb(1.04, -0.20, 0.095, 1.04, 0.20, 0.095)], glue, 0.07)
+    s.core(mut k, p, -0.72, 0.0, 0.58)
+}
+/// Paint of every colour, all over the place.
+fn graffiti(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    let paint = [RED, GOLD, c(0.25, 0.95, 1.55), TOXIC, c(1.50, 0.35, 1.15)]
+    for i in 0..15u64 {
+        let n = i.to_f32()
+        let a = n * 2.40 + 0.04 * (s.t * 0.8 + n).sin()
+        let l = 0.74 + 0.80 * luck(n * 1.37 + 0.2) + s.kick * 0.25
+        let r = 0.085 + 0.155 * luck(n * 2.91 + 0.7) * (1.7 - l * 0.62)
+        let ink = paint[i % 5]
+        let parts: Vec<bloodstream.ink.Part> = [p.dot(a.cos() * l, a.sin() * l, r)]
+        if l < 1.12 { parts.push(p.limb(a.cos() * 0.55, a.sin() * 0.55, r * 0.75, a.cos() * l, a.sin() * l, r * 0.40)) }
+        k.blob(parts, bloodstream.ink.Flesh { body: s.ink(ink.dim(0.62)), rim: s.ink(ink), edge: r * p.r * 0.6, melt: s.r * 0.12, wet: 0.7, clear: 0.6 })
+    }
+    s.body(mut k, s.soft(p, 0.0, 0.0, 0.72))
+    s.core(mut k, p, 0.0, 0.0, 0.56)
+}
+/// A paint roller, wet with red.
+fn painter(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top.on(s.kick * 0.24 - 0.02, 0.10, 0.04 * (s.t * 1.5).sin(), 1.0)
+    s.rope(mut k, p.chain([(-0.30, 0.0, 0.12), (0.30, 0.0, 0.095), (0.38, -0.10, 0.095), (0.38, -1.06, 0.095), (0.48, -1.16, 0.095), (0.98, -1.16, 0.095), (1.08, -1.06, 0.095), (1.08, -0.80, 0.095)]), s.two, 0.08)
+    s.light(mut k, p, 1.08, 0.04, 1.15, RED, 0.42)
+    k.blob([p.limb(1.08, -0.66, 0.315, 1.08, 0.74, 0.315)], bloodstream.ink.Flesh { body: s.ink(RED.dim(0.50)), rim: s.ink(RED), edge: s.r * 0.20, wet: 0.9, clear: 0.5 })
+    // It turns as it goes.
+    for i in 0..3u64 {
+        let f = s.lap(0.45, i.to_f32() / 3.0)
+        let u = 1.08 - 0.27 * (f * 3.1416).cos()
+        s.line(mut k, p, u, -0.70, 0.030, u, 0.78, 0.030, RED.mix(WHITE, 0.45), 0.55 * (f * 3.1416).sin())
+    }
+    k.blob([p.limb(-1.06, 0.0, 0.56, -0.62, 0.0, 0.50), p.limb(-0.62, 0.0, 0.50, -0.08, 0.0, 0.15)], bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.25, halo: 0.08 + s.kick * 0.3, reach: s.r * 0.8, melt: s.r * 0.16, wet: 0.55, clear: 0.7, joined: true })
+    s.core(mut k, p, -0.88, 0.0, 0.52)
+}
+/// A rosette of ink under its skin.
+fn tattooist(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, s.t * 0.14 + s.kick * 0.39, 1.0)
+    let all: Vec<bloodstream.ink.Part> = [p.dot(0.0, 0.0, 0.78)]
+    for i in 0..8u64 { let a = i.to_f32() * TAU / 8.0; all.push(p.dot(a.cos() * 0.88, a.sin() * 0.88, 0.37)) }
+    k.blob(all, bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.20, halo: 0.08 + s.kick * 0.3, reach: s.r * 0.8, melt: s.r * 0.08, wet: 0.5, clear: 0.7 })
+    for i in 0..8u64 {
+        let a = i.to_f32() * TAU / 8.0
+        // A red leaf in every petal, a green thorn in between.
+        let q = p.on(a.cos() * 0.62, a.sin() * 0.62, a, 1.0)
+        s.rope(mut k, q.chain([(-0.02, 0.0, 0.012), (0.16, 0.0, 0.105), (0.28, 0.0, 0.090), (0.48, 0.0, 0.010)]), (RED.dim(0.7), RED), 0.06)
+        let b = a + TAU / 16.0
+        s.line(mut k, p, b.cos() * 0.50, b.sin() * 0.50, 0.040, b.cos() * 0.98, b.sin() * 0.98, 0.010, TOXIC, 0.95)
+    }
+    s.ring(mut k, p, 0.0, 0.0, 0.50, 0.040, RED, 0.9)
+    s.core(mut k, s.up, 0.0, 0.0, 0.42)
+}
+
+// ---- platelet and mast cell ----------------------------------------------------------------------
+
+/// It beats like a drum: every blow runs outwards ring by ring.
+fn thumper(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    s.hoop(mut k, p, 1.42 + 0.035 * (s.t * 3.0 - 2.2).sin() + s.kick * 0.42, 0.075, s.two)
+    s.hoop(mut k, p, 1.02 + 0.035 * (s.t * 3.0 - 1.1).sin() + s.kick * 0.24, 0.115, s.two)
+    s.body(mut k, s.soft(p, 0.0, 0.0, 0.66 + 0.03 * (s.t * 3.0).sin()))
+    s.core(mut k, p, 0.0, 0.0, 0.54)
+}
+/// All its weight in one end.
+fn sledgehammer(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top.on(0.0, 0.0, 0.10 * (s.t * 1.1).sin(), 1.0)
+    let push = s.kick * 0.36
+    k.blob([p.dot(-1.12, 0.0, 0.36), p.limb(-1.12, 0.0, 0.17, 0.2, 0.0, 0.17), p.dot(0.52 + push, 0.0, 0.84)], bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.26, halo: 0.10 + s.kick * 0.4, reach: s.r * 0.8, melt: s.r * 0.34, wet: 0.6, clear: 0.7 })
+    s.core(mut k, p, 0.52 + push, 0.0, 0.62)
+    s.bead(mut k, p, -1.14, 0.0, 0.19, TOXIC)
+}
+/// One great tear, and all the small ones that well up around it.
+fn tear_gas(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    for m in [-1.0f32, 1.0] { for i in 0..3u64 {
+        let f = s.lap(0.24, i.to_f32() / 3.0 + (if m > 0.0 { 0.17f32 } else { 0.0f32 }))
+        let u = m * (1.02 + 0.24 * f + 0.07 * (s.t * 1.6 + i.to_f32() * 2.1).sin()) * (1.0 + s.kick * 0.25)
+        let v = 1.02 - f * 2.05
+        let a = ((1.0 - f) * 2.6).min(1.0) * (f * 6.0).min(1.0)
+        s.light(mut k, p, u, v, 0.40, TOXIC, 0.40 * a)
+        s.drop(mut k, p, u, v, 0.145, 1.571, TOXIC, a)
+    } }
+    let at: Vec<(f32, f32, f32)> = []
+    for i in 0..=12u64 { let f = i.to_f32() / 12.0; at.push((0.06 * (1.0 - f) * (1.0 - f) * (s.t * 1.4).sin(), -1.52 - s.kick * 0.15 + f * (1.78 + s.kick * 0.15), 0.012 + 0.80 * f * f.sqrt())) }
+    k.blob(p.chain(at), bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.28, halo: 0.10 + s.kick * 0.35, reach: s.r * 0.8, melt: s.r * 0.30, wet: 0.65, clear: 0.9, joined: true })
+    s.core(mut k, p, 0.0, 0.28, 0.62)
+}
+/// Too hot to hold its own shape: parts of it run off and flow back.
+fn meltdown(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up
+    let all = s.soft(p, 0.0, 0.0, 0.66)
+    let at: Vec<(f32, f32, f32)> = []
+    for i in 0..6u64 {
+        let n = i.to_f32()
+        let a = n * TAU / 6.0 + 0.35 * (s.t * 0.7 + n * 2.7).sin()
+        let f = 0.5 + 0.5 * (s.t * (0.75 + 0.11 * n) + n * 2.4).sin()
+        let l = 0.66 + 0.74 * f + s.kick * 0.22
+        at.push((a.cos() * l, a.sin() * l, 0.36 - 0.13 * f))
+        all.push(p.dot(at[i].0, at[i].1, at[i].2))
+    }
+    k.blob(all, bloodstream.ink.Flesh { body: s.ink(c(0.62, 0.10, 0.045)), rim: s.ink(s.glow), edge: s.r * 0.26, halo: 0.14 + s.kick * 0.35, reach: s.r * 0.8, melt: s.r * 0.46, wet: 0.7, clear: 0.8 })
+    s.light(mut k, p, 0.0, 0.0, 0.95 + 0.08 * (s.t * 3.1).sin(), GOLD, 0.55)
+    for q in at { s.light(mut k, p, q.0, q.1, q.2 * 1.25, TOXIC, 0.8); s.disc(mut k, p, q.0, q.1, q.2 * 0.42, TOXIC, 0.95) }
+    s.core(mut k, p, 0.0, 0.0, 0.56)
+}
+
+// ---- platelet and killer cell --------------------------------------------------------------------
+
+/// A straight comb of a cell: its nails sit side by side, and all go at once.
+fn nail_gun(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top
+    let steel = s.two.1.mix(WHITE, 0.55)
+    for i in 0..5u64 {
+        let v = (i.to_f32() - 2.0) * 0.42
+        let x = 0.05 * (s.t * 2.6 - i.to_f32() * 1.3).sin() + s.kick * 0.42
+        s.rope(mut k, p.chain([(-0.10 + x, v, 0.075), (1.00 + x, v, 0.075), (1.46 + x, v, 0.006)]), (steel.dim(0.55), steel), 0.05)
+    }
+    k.blob([p.limb(-0.44, -0.84, 0.44, -0.44, 0.84, 0.44)], bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.24, halo: 0.08 + s.kick * 0.3, reach: s.r * 0.8, wet: 0.55, clear: 0.7 })
+    s.row(mut k, p, -0.44, 0.40, -0.44, -0.44, 0.28)
+}
+/// A disc with slanted teeth that never stops.
+fn buzz_saw(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, s.t * 3.4 + s.kick * 1.2, 1.0 + s.kick * 0.08)
+    for i in 0..12u64 {
+        let a = i.to_f32() * TAU / 12.0
+        k.blob([p.limb((a - 0.20).cos() * 0.86, (a - 0.20).sin() * 0.86, 0.21, (a + 0.24).cos() * 1.36, (a + 0.24).sin() * 1.36, 0.01)], bloodstream.ink.Flesh { body: s.ink(s.two.1.mix(WHITE, 0.45).dim(0.45)), rim: s.ink(s.two.1.mix(WHITE, 0.55)), edge: s.r * 0.10, wet: 0.7, clear: 0.2 })
+    }
+    k.blob([p.dot(0.0, 0.0, 0.96)], bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.22, halo: 0.08 + s.kick * 0.3, reach: s.r * 0.9, wet: 0.55, clear: 0.7 })
+    s.ring(mut k, p, 0.0, 0.0, 0.70, 0.055, TOXIC, 0.95)
+    for i in 0..6u64 { let a = i.to_f32() * TAU / 6.0; s.disc(mut k, p, a.cos() * 0.70, a.sin() * 0.70, 0.085, TOXIC, 1.0) }
+    s.core(mut k, s.up, 0.0, 0.0, 0.50)
+}
+/// A bow, drawn as far as it goes, with a barbed spear on the string.
+fn harpoon(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top
+    let steel = s.two.1.mix(WHITE, 0.5)
+    let x = s.kick * 0.60 + 0.03 * (s.t * 2.0).sin()
+    let nock = -1.22 + x
+    for m in [-1.0f32, 1.0] { s.line(mut k, p, -0.66, m * 1.30, 0.034, nock, 0.0, 0.034, steel, 0.95) }
+    s.rope(mut k, [p.limb(nock - 0.10, 0.0, 0.080, 1.30 + x, 0.0, 0.080)], (steel.dim(0.5), steel), 0.06)
+    s.light(mut k, p, 1.45 + x, 0.0, 0.65 + s.kick * 0.6, s.two.1.mix(WHITE, 0.4), 0.7)
+    k.blob([p.limb(1.98 + x, 0.0, 0.01, 1.34 + x, 0.0, 0.16), p.limb(1.70 + x, -0.06, 0.05, 1.00 + x, -0.46, 0.015), p.limb(1.70 + x, 0.06, 0.05, 1.00 + x, 0.46, 0.015)], bloodstream.ink.Flesh { body: s.ink(steel), rim: s.ink(WHITE.dim(1.2)), edge: s.r * 0.05, melt: s.r * 0.16, wet: 0.5 })
+    let give = s.kick * 0.16
+    s.tube(mut k, p.curve([(-0.40 + give, -1.56, 0.05), (-0.66 + give, -1.30, 0.12), (-0.24, -0.78, 0.25), (0.14, 0.0, 0.50), (-0.24, 0.78, 0.25), (-0.66 + give, 1.30, 0.12), (-0.40 + give, 1.56, 0.05)]), 0.22)
+    s.core(mut k, p, 0.10, 0.0, 0.48)
+}
+/// A key. It turns while it is in.
+fn can_opener(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top.on(s.kick * 0.34 - 0.10, 0.0, 0.0, 1.0)
+    let turn = (0.10 * (s.t * 1.6).sin() + s.kick * 3.1416).cos()
+    let steel = (s.two.1.dim(0.55), s.two.1.mix(WHITE, 0.45))
+    for i in 0..3u64 {
+        let u = [0.98f32, 1.27, 1.56][i]
+        let v = [0.46f32, 0.34, 0.62][i] * turn
+        s.rope(mut k, [p.limb(u, 0.0, 0.105, u, v, 0.105)], steel, 0.07)
+        s.bead(mut k, p, u, v, 0.085, TOXIC)
+    }
+    s.rope(mut k, p.chain([(-0.30, 0.0, 0.17), (1.56, 0.0, 0.135)]), steel, 0.10)
+    for u in [0.22f32, 0.42] { s.rope(mut k, [p.limb(u, -0.22, 0.075, u, 0.22, 0.075)], steel, 0.06) }
+    s.body(mut k, s.soft(p, -0.72, 0.0, 0.76))
+    s.core(mut k, p, -0.72, 0.0, 0.60)
+}
+
+// ---- B cell and mast cell ------------------------------------------------------------------------
+
+/// A clear globe full of rounds.
+fn mortar(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, s.t * 0.22, 1.0)
+    let next = (s.t * 0.9).floor().to_u64() % 7
+    k.blob(s.soft(s.up, 0.0, 0.0, 1.14), bloodstream.ink.Flesh { body: s.ink(s.glow.dim(0.22)), rim: s.ink(s.glow), edge: s.r * 0.20, alpha: 0.72, halo: 0.10 + s.kick * 0.35, reach: s.r * 0.8, melt: s.r * 0.46, wet: 0.7, clear: 0.9 })
+    for i in 0..7u64 {
+        let n = i.to_f32()
+        let a = n * TAU / 7.0
+        let l = 0.79 + 0.03 * (s.t * 1.6 + n * 1.9).sin() + (if i == next { s.kick * 1.1 } else { 0.0f32 })
+        s.bead(mut k, p, a.cos() * l, a.sin() * l, 0.205, s.two.1)
+    }
+    s.body(mut k, s.soft(s.up, 0.0, 0.0, 0.50))
+    s.core(mut k, s.up, 0.0, 0.0, 0.44)
+}
+/// A signal nobody can miss.
+fn flare_gun(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, 0.10 * (s.t * 0.8).sin() + s.kick * 0.785, 1.0)
+    let hot = 0.80 + 0.20 * (s.t * 7.0).sin() * (s.t * 4.3).sin()
+    s.light(mut k, p, 0.0, 0.0, 1.70 + s.kick * 0.6, RED, 0.60 * hot)
+    for i in 0..4u64 {
+        let a = i.to_f32() * TAU / 4.0 + 0.785
+        s.beam(mut k, p, a.cos() * 0.3, a.sin() * 0.3, 0.16, a.cos() * 1.05, a.sin() * 1.05, 0.05, RED, 0.8 * hot)
+        s.line(mut k, p, a.cos() * 0.3, a.sin() * 0.3, 0.090, a.cos() * 1.02, a.sin() * 1.02, 0.006, RED.mix(GOLD, 0.3), 1.0)
+    }
+    let all: Vec<bloodstream.ink.Part> = [p.dot(0.0, 0.0, 0.54)]
+    for i in 0..4u64 { let a = i.to_f32() * TAU / 4.0; all.push(p.limb(a.cos() * 0.16, a.sin() * 0.16, 0.40, a.cos() * 0.90, a.sin() * 0.90, 0.115)); all.push(p.limb(a.cos() * 0.90, a.sin() * 0.90, 0.115, a.cos() * 1.68, a.sin() * 1.68, 0.006)) }
+    k.blob(all, bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.22, halo: 0.08, reach: s.r * 0.6, melt: s.r * 0.12, wet: 0.55, clear: 0.7, joined: true })
+    s.core(mut k, s.up, 0.0, 0.0, 0.50)
+}
+/// A comb of six cells around one, and what lives in it.
+fn hornet_nest(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, 0.08 * (s.t * 0.7).sin(), 1.0)
+    let all: Vec<bloodstream.ink.Part> = [p.dot(0.0, 0.0, 0.98)]
+    for i in 0..6u64 { let a = i.to_f32() * TAU / 6.0; let b = a + TAU / 6.0; all.push(p.limb(a.cos() * 1.10, a.sin() * 1.10, 0.13, b.cos() * 1.10, b.sin() * 1.10, 0.13)) }
+    k.blob(all, bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.17, halo: 0.08 + s.kick * 0.3, reach: s.r * 0.8, melt: s.r * 0.05, wet: 0.5, clear: 0.6 })
+    for i in 0..6u64 {
+        let a = i.to_f32() * TAU / 6.0
+        let b = a + TAU / 6.0
+        let m = a + TAU / 12.0
+        let on = 0.55 + 0.45 * (s.t * 1.8 + i.to_f32() * 2.2).sin()
+        s.light(mut k, p, m.cos() * 0.80, m.sin() * 0.80, 0.42, TOXIC, 0.65 * on)
+        s.disc(mut k, p, m.cos() * 0.80, m.sin() * 0.80, 0.150, TOXIC, 0.35 + 0.65 * on)
+        s.line(mut k, p, a.cos() * 0.56, a.sin() * 0.56, 0.050, b.cos() * 0.56, b.sin() * 0.56, 0.050, s.glow, 1.0)
+        s.line(mut k, p, a.cos() * 0.56, a.sin() * 0.56, 0.050, a.cos() * 1.10, a.sin() * 1.10, 0.050, s.glow, 1.0)
+    }
+    s.core(mut k, s.up, 0.0, 0.0, 0.40)
+    for i in 0..3u64 { let b = i.to_f32() * TAU / 3.0 + s.t * 1.1; let l = 1.52 + 0.08 * (s.t * 2.3 + i.to_f32() * 2.0).sin() + s.kick * 0.2; let (x, y) = p.at(b.cos() * l, b.sin() * l); bloodstream.stage.why(mut k, x, y, b + 1.2, s.r * 0.19, s.ink(TOXIC), 1.0) }
+}
+/// Leaves of three, let it be.
+fn poison_ivy(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, -1.571 + 0.07 * (s.t * 1.1).sin(), 1.0 + s.kick * 0.10)
+    for i in 0..3u64 {
+        let a = i.to_f32() * TAU / 3.0
+        let q = p.on(0.0, 0.0, a, 1.0)
+        k.blob(q.chain([(0.20, 0.0, 0.10), (0.62, 0.0, 0.44), (0.92, 0.0, 0.42), (1.30, 0.0, 0.20), (1.68, 0.0, 0.01)]), bloodstream.ink.Flesh { body: s.ink(c(0.10, 0.30, 0.035)), rim: s.ink(TOXIC), edge: s.r * 0.18, halo: 0.10 + s.kick * 0.3, reach: s.r * 0.6, melt: s.r * 0.22, wet: 0.7, clear: 0.5, joined: true })
+        s.line(mut k, q, 0.30, 0.0, 0.035, 1.50, 0.0, 0.008, s.two.1, 0.95)
+        for j in 0..3u64 { let u = 0.58 + j.to_f32() * 0.26; let w = 0.34 - j.to_f32() * 0.075; for m in [-1.0f32, 1.0] { s.line(mut k, q, u, 0.0, 0.022, u + 0.20, m * w, 0.006, s.two.1, 0.85) } }
+    }
+    s.body(mut k, s.soft(s.up, 0.0, 0.0, 0.50))
+    s.core(mut k, s.up, 0.0, 0.0, 0.46)
+}
+
+// ---- B cell and killer cell ----------------------------------------------------------------------
+
+/// Two barrels, and it fires both.
+fn gunslinger(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top
+    let (a, b) = bloodstream.cast.parents(s.kind)
+    for m in [-1.0f32, 1.0] {
+        let x = 0.05 * (s.t * 2.2 + m * 1.571).sin() - s.kick * 0.22
+        let v = m * 0.46
+        k.blob([p.limb(-0.82 + x, v, 0.40, 0.92 + x, v, 0.40)], bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(s.glow), edge: s.r * 0.21, halo: 0.07 + s.kick * 0.3, reach: s.r * 0.8, wet: 0.55, clear: 0.7 })
+        s.light(mut k, p, 1.26 + x, v, 0.46 + s.kick * 0.7, s.two.1, 0.75 + s.kick * 0.5)
+        s.disc(mut k, p, 1.02 + x, v, 0.225, PIT, 1.0)
+        s.disc(mut k, p, 1.02 + x, v, 0.150, s.two.1.mix(WHITE, 0.45), 1.0)
+        for u in [-0.98f32, 0.52] { s.line(mut k, p, u + x, v - 0.34, 0.045, u + x, v + 0.34, 0.045, s.glow, 0.95) }
+        s.nucleus(mut k, if m < 0.0 { a } else { b }, p, -0.26 + x, v, 0.27)
+    }
+}
+/// It sweeps a red light over the stream.
+fn spotter(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top.on(0.0, 0.0, 0.34 * (s.t * 1.3).sin() * (1.0 - s.kick), 1.0)
+    for i in 0..4u64 { let f = i.to_f32() / 4.0; s.beam(mut k, p, 0.10, 0.0, 0.22 - f * 0.10, 2.10 + s.kick * 0.5, 0.0, 1.00 - f * 0.78, RED, 0.25 + s.kick * 0.15) }
+    for i in 0..3u64 {
+        let f = s.lap(0.7, i.to_f32() / 3.0)
+        let l = 0.75 + f * 1.25
+        for j in 0..6u64 { let a = (j.to_f32() - 3.0) * 0.105; s.line(mut k, p, a.cos() * l, a.sin() * l, 0.030, (a + 0.105).cos() * l, (a + 0.105).sin() * l, 0.030, RED.mix(GOLD, 0.35), 0.9 * (1.0 - f) * (f * 6.0).min(1.0)) }
+    }
+    s.body(mut k, s.soft(p, -0.34, 0.0, 0.80))
+    s.core(mut k, p, -0.44, 0.0, 0.62)
+    s.disc(mut k, p, 0.36, 0.0, 0.285, PIT, 0.9)
+    s.bead(mut k, p, 0.38, 0.0, 0.215, RED)
+}
+/// One very long barrel.
+fn sniper(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.top
+    let x = -s.kick * 0.26
+    let steel = (s.two.1.mix(WHITE, 0.25).dim(0.55), s.two.1.mix(WHITE, 0.30))
+    s.beam(mut k, p, 1.85 + x, 0.0, 0.05, 3.0, 0.0, 0.03, WHITE.mix(s.two.1, 0.5), 0.55 + s.kick * 0.45)
+    s.light(mut k, p, 1.86 + x, 0.0, 0.46 + s.kick * 1.0, WHITE.mix(s.two.1, 0.4), 0.9)
+    s.rope(mut k, p.chain([(0.02 + x, 0.0, 0.150), (0.50 + x, 0.0, 0.110), (1.80 + x, 0.0, 0.080)]), steel, 0.07)
+    s.rope(mut k, [p.limb(1.76 + x, -0.11, 0.080, 1.76 + x, 0.11, 0.080)], steel, 0.06)
+    s.tube(mut k, p.curve([(-0.90, 0.0, 0.56), (-0.62, 0.0, 0.66), (-0.12, 0.0, 0.40), (0.24, 0.0, 0.20), (0.62, 0.0, 0.145)]), 0.25)
+    s.core(mut k, p, -0.70, 0.0, 0.56)
+}
+/// Four corners of a sight, closing in.
+fn headhunter(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, s.t * 0.45 + s.kick * 0.785, 1.0)
+    let l = 1.32 - s.kick * 0.30 + 0.03 * (s.t * 2.0).sin()
+    for i in 0..4u64 {
+        let a = i.to_f32() * TAU / 4.0
+        let at: Vec<(f32, f32, f32)> = []
+        for j in 0..=8u64 { let f = j.to_f32() / 4.0 - 1.0; let e = a + f * 0.52; at.push((e.cos() * l, e.sin() * l, 0.090)) }
+        s.rope(mut k, p.chain(at), s.two, 0.07)
+        s.thorn(mut k, p, a.cos() * (l - 0.02), a.sin() * (l - 0.02), 0.120, a.cos() * (l - 0.50), a.sin() * (l - 0.50), (RED.dim(0.6), RED))
+    }
+    s.body(mut k, s.soft(s.up, 0.0, 0.0, 0.62))
+    s.core(mut k, s.up, 0.0, 0.0, 0.52)
+}
+
+// ---- mast cell and killer cell -------------------------------------------------------------------
+
+/// Two beams that swing around like those of a dead star.
+fn pulsar(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, s.t * 1.5 + 0.5, 1.0)
+    let hot = 0.80 + 0.20 * (s.t * 9.0).sin()
+    let far = 1.95 + s.kick * 0.6
+    for m in [-1.0f32, 1.0] {
+        for i in 0..3u64 { let f = i.to_f32() / 3.0; s.beam(mut k, p, m * 0.35, 0.0, 0.15, m * far, 0.0, 0.50 - f * 0.40, s.two.1, 0.50 * hot + s.kick * 0.2) }
+        s.line(mut k, p, m * 0.4, 0.0, 0.095, m * far, 0.0, 0.006, s.two.1.mix(WHITE, 0.7), 0.95)
+    }
+    s.hoop(mut k, s.up, 1.06 + 0.03 * (s.t * 4.5).sin() + s.kick * 0.2, 0.050, s.two)
+    s.body(mut k, s.soft(s.up, 0.0, 0.0, 0.70))
+    for m in [-1.0f32, 1.0] { s.light(mut k, p, m * 0.66, 0.0, 0.34, WHITE, 0.85 * hot) }
+    s.core(mut k, s.up, 0.0, 0.0, 0.56)
+}
+/// Flames that all lean the same way.
+fn solar_wind(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, s.t * -0.22, 1.0)
+    for i in 0..12u64 {
+        let n = i.to_f32()
+        let at: Vec<(f32, f32, f32)> = []
+        for j in 0..=5u64 { let f = j.to_f32() / 5.0; let a = n * TAU / 12.0 + f * 0.62 + 0.10 * f * (s.t * 3.0 + n * 1.9 - f * 3.0).sin(); let l = 0.58 + f * ((if i % 2 == 0 { 0.98f32 } else { 0.72f32 }) + 0.07 * (s.t * 2.2 + n * 2.3).sin() + s.kick * 0.35); at.push((a.cos() * l, a.sin() * l, 0.165 * (1.0 - f) + 0.008)) }
+        s.rope(mut k, p.chain(at), if i % 2 == 0 { s.two } else { (TOXIC.dim(0.45), TOXIC) }, 0.09)
+    }
+    s.body(mut k, s.soft(s.up, 0.0, 0.0, 0.76))
+    s.core(mut k, s.up, 0.0, 0.0, 0.58)
+}
+/// Everything flies apart from one point.
+fn big_bang(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, s.t * 0.08, 1.0)
+    s.light(mut k, p, 0.0, 0.0, 1.30 + s.kick * 0.9, WHITE.mix(s.two.1, 0.35), 0.85)
+    for i in 0..20u64 {
+        let n = i.to_f32()
+        let a = n * TAU / 20.0 + 0.12 * (luck(n * 1.3) - 0.5)
+        let f = s.lap(0.34, luck(n * 2.9 + 0.4))
+        let l = 0.50 + 1.40 * f.sqrt() + s.kick * 0.25
+        let ink = [WHITE, s.two.1, s.one.1, s.two.1.mix(WHITE, 0.5)][i % 4]
+        let fade = ((1.0 - f) * 2.2).min(1.0)
+        s.line(mut k, p, a.cos() * 0.45, a.sin() * 0.45, 0.012, a.cos() * l, a.sin() * l, 0.052 * (1.0 - f * 0.4), ink, 0.85 * fade)
+        s.light(mut k, p, a.cos() * l, a.sin() * l, 0.27, ink, 0.6 * fade)
+        s.disc(mut k, p, a.cos() * l, a.sin() * l, 0.100 * (1.0 - f * 0.35), ink, fade)
+    }
+    k.blob(s.soft(s.up, 0.0, 0.0, 0.64), bloodstream.ink.Flesh { body: s.ink(s.flesh), rim: s.ink(WHITE.mix(s.glow, 0.35)), edge: s.r * 0.30, halo: 0.30 + s.kick * 0.3, reach: s.r * 0.7, melt: s.r * 0.46, wet: 0.55, clear: 0.8 })
+    s.core(mut k, s.up, 0.0, 0.0, 0.54)
+}
+/// A star that burns all it has at once.
+fn supernova(mut k: bloodstream.ink.Canvas, s: Cell) {
+    let p = s.up.on(0.0, 0.0, s.t * 0.10, 1.0)
+    let f = s.lap(0.45, 0.0)
+    s.light(mut k, p, 0.0, 0.0, 1.65 + s.kick * 0.9, s.two.1, 0.65)
+    s.ring(mut k, p, 0.0, 0.0, 0.75 + f * 1.05, 0.06 * (1.0 - f) + 0.015, TOXIC, (1.0 - f) * 0.95 * (f * 8.0).min(1.0))
+    let rays: Vec<bloodstream.ink.Part> = []
+    for i in 0..16u64 { let a = i.to_f32() * TAU / 16.0; let l = (if i % 4 == 0 { 1.88f32 } else if i % 2 == 0 { 1.42f32 } else { 1.06f32 }) + 0.05 * (s.t * 5.0 + i.to_f32() * 2.6).sin() + s.kick * 0.30; rays.push(p.limb(a.cos() * 0.4, a.sin() * 0.4, 0.170, a.cos() * l, a.sin() * l, 0.004)) }
+    k.blob(rays, bloodstream.ink.Flesh { body: s.ink(s.two.1.mix(WHITE, 0.55)), rim: s.ink(s.two.1.mix(WHITE, 0.15)), edge: s.r * 0.10, melt: s.r * 0.06, wet: 0.3 })
+    s.body(mut k, s.soft(s.up, 0.0, 0.0, 0.68))
+    s.core(mut k, s.up, 0.0, 0.0, 0.54)
+}

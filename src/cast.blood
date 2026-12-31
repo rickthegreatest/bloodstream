@@ -8,12 +8,20 @@ pub const ROD: u64 = 1
 pub const VIRUS: u64 = 2
 pub const SICK: u64 = 3
 pub const SPIRAL: u64 = 4
-pub const SPORE: u64 = 5
-pub const WORM: u64 = 6
-pub const FAT: u64 = 7
-pub const PHAGE: u64 = 8
+pub const TRYPAN: u64 = 5
+pub const FUNGUS: u64 = 6
+pub const MALARIA: u64 = 7
+pub const MEASLES: u64 = 8
 pub const TUMOUR: u64 = 9
-pub const FOES: u64 = 10
+pub const THIEF: u64 = 10
+pub const FILM: u64 = 11
+/// Two worms locked together, one alone, and what they leave behind.
+pub const PAIR: u64 = 12
+pub const FLUKE: u64 = 13
+pub const EGG: u64 = 14
+/// A single cell the tumour has shed.
+pub const LOOSE: u64 = 15
+pub const FOES: u64 = 16
 
 @derive(Copy) pub struct Breed { hp: f32, speed: f32, size: f32, pays: f32, bite: i32, armour: f32 = 0.0, boss: bool = false, class: u64 = 0 }
 
@@ -24,10 +32,16 @@ pub fn breed(kind: u64) -> Breed {
         VIRUS => Breed { hp: 15.0, speed: 60.0, size: 8.5, pays: 3.0, bite: 1, class: 1 }
         SICK => Breed { hp: 42.0, speed: 52.0, size: 11.0, pays: 5.0, bite: 1, class: 1 }
         SPIRAL => Breed { hp: 105.0, speed: 62.0, size: 11.0, pays: 13.0, bite: 1 }
-        SPORE => Breed { hp: 150.0, speed: 38.0, size: 14.0, pays: 18.0, bite: 2, class: 2 }
-        WORM => Breed { hp: 105.0, speed: 34.0, size: 14.0, pays: 9.0, bite: 1, armour: 1.0, class: 2 }
-        FAT => Breed { hp: 430.0, speed: 29.0, size: 21.0, pays: 34.0, bite: 3, armour: 5.0, class: 2 }
-        PHAGE => Breed { hp: 3600.0, speed: 21.0, size: 30.0, pays: 220.0, bite: 12, armour: 3.0, boss: true, class: 1 }
+        TRYPAN => Breed { hp: 150.0, speed: 38.0, size: 14.0, pays: 18.0, bite: 2, class: 2 }
+        FUNGUS => Breed { hp: 105.0, speed: 34.0, size: 14.0, pays: 9.0, bite: 1, armour: 1.0, class: 2 }
+        MALARIA => Breed { hp: 430.0, speed: 29.0, size: 21.0, pays: 34.0, bite: 3, armour: 5.0, class: 2 }
+        MEASLES => Breed { hp: 3600.0, speed: 21.0, size: 30.0, pays: 220.0, bite: 12, armour: 3.0, boss: true, class: 1 }
+        THIEF => Breed { hp: 62.0, speed: 92.0, size: 11.0, pays: 0.0, bite: 0 }
+        FILM => Breed { hp: 2800.0, speed: 20.0, size: 31.0, pays: 220.0, bite: 12, armour: 1.0, boss: true }
+        PAIR => Breed { hp: 4000.0, speed: 20.0, size: 29.0, pays: 110.0, bite: 12, armour: 3.0, boss: true, class: 2 }
+        FLUKE => Breed { hp: 2000.0, speed: 33.0, size: 22.0, pays: 110.0, bite: 6, armour: 3.0, boss: true, class: 2 }
+        LOOSE => Breed { hp: 26.0, speed: 50.0, size: 9.5, pays: 5.0, bite: 1, class: 1 }
+        EGG => Breed { hp: 90.0, speed: 0.0, size: 10.0, pays: 4.0, bite: 0, class: 2 }
         _ => Breed { hp: 9000.0, speed: 15.0, size: 33.0, pays: 400.0, bite: 20, armour: 4.0, boss: true, class: 1 }
     }
 }
@@ -39,10 +53,16 @@ pub fn foe_name(kind: u64) -> str {
         VIRUS => "VIRUS"
         SICK => "INFECTED CELL"
         SPIRAL => "SPIROCHETE"
-        SPORE => "FUNGUS"
-        WORM => "BLOOD WORM"
-        FAT => "CHOLESTEROL"
-        PHAGE => "THE PHAGE"
+        TRYPAN => "TRYPANOSOME"
+        FUNGUS => "FUNGUS"
+        MALARIA => "MALARIA"
+        MEASLES => "THE MEASLES"
+        THIEF => "IRON THIEF"
+        FILM => "THE BIOFILM"
+        PAIR => "THE FLUKES"
+        FLUKE => "FLUKE"
+        EGG => "FLUKE EGG"
+        LOOSE => "TUMOUR CELL"
         _ => "THE TUMOUR"
     }
 }
@@ -50,14 +70,20 @@ pub fn foe_says(kind: u64) -> str {
     match kind {
         COCCUS => "COMES IN CROWDS"
         ROD => "FAST SWIMMER"
-        VIRUS => "TURNS CELLS INTO VIRUS FACTORIES"
-        SICK => "KILL IT BEFORE IT BURSTS"
+        VIRUS => "INFECTS PASSING WHITE BLOOD CELLS"
+        SICK => "KILL IT BEFORE IT BURSTS INTO 3 VIRUSES"
         SPIRAL => "CORKSCREWS THROUGH CLOTS"
-        SPORE => "PUTS YOUR CELLS TO SLEEP"
-        WORM => "CUT IT AND BOTH HALVES LIVE"
-        FAT => "SHRUGS OFF SMALL SHOTS"
-        PHAGE => "LAYS VIRUSES AS IT WALKS"
-        _ => "GROWS UNTIL YOU CUT IT DOWN"
+        TRYPAN => "PUTS YOUR CELLS TO SLEEP"
+        FUNGUS => "CUT THE THREAD AND BOTH HALVES LIVE"
+        MALARIA => "HIDES INSIDE ONE OF YOUR OWN RED CELLS"
+        MEASLES => "SHEDS VIRUSES. IF IT GETS THROUGH, YOU FORGET A CARD"
+        THIEF => "STEALS IRON. CATCH IT FOR BONUS ENERGY"
+        FILM => "GROWS SLIME EVERY 4 BEATS. MANY SMALL HITS STRIP IT"
+        PAIR => "EGGS DISTRACT YOUR CELLS. AT HALF HEALTH THEY SPLIT UP"
+        FLUKE => "ONE HALF OF THE PAIR, AND IN A HURRY"
+        EGG => "YOUR CELLS CANNOT LEAVE IT ALONE"
+        LOOSE => "BROKE LOOSE FROM THE TUMOUR"
+        _ => "GROWS BACK, SHEDS CELLS, AND TURNS YOUR CELLS OFF"
     }
 }
 
@@ -94,6 +120,10 @@ pub const FIGHTERS: u64 = 6
 /// The first fused cell; fifteen follow, one for every pair.
 pub const FUSED: u64 = 8
 pub const KINDS: u64 = 23
+/// The pair that stands for all of them wherever one picture of a fused cell is enough.
+pub const STORMY: u64 = 12
+/// Every pair makes four different cells, by the way each of the two had grown.
+pub const MAKES: u64 = 60
 
 pub fn fusion(a: u64, b: u64) -> u64 {
     let lo = std.num.min(a, b)
@@ -104,6 +134,12 @@ pub fn parents(kind: u64) -> (u64, u64) {
     for a in 0..FIGHTERS { for b in a + 1..FIGHTERS { if fusion(a, b) == kind { return (a, b) } } }
     (kind, kind)
 }
+/// Which of its four a fusion becomes, 1 to 4: two cells and the ways they had grown.
+pub fn blend(a: u64, way_a: u64, b: u64, way_b: u64) -> u64 { let (one, two) = if a < b { (way_a, way_b) } else { (way_b, way_a) }; one + 2 * (two - 1) }
+/// The other way around: the ways the parents of a fused cell had grown, in the order of `parents`.
+pub fn roots(path: u64) -> (u64, u64) { let p = std.num.clamp(path, 1, 4) - 1; (1 + p % 2, 1 + p / 2) }
+/// All sixty in one row, four for every pair.
+pub fn make(kind: u64, path: u64) -> u64 { (kind - FUSED) * 4 + std.num.clamp(path, 1, 4) - 1 }
 
 pub const SHOT: u32 = 0
 pub const GRAB: u32 = 1
@@ -128,6 +164,8 @@ fn nobody() -> (u64, u64) { (9, 9) }
     venom: f32 = 0.0, mark: f32 = 0.0, pierce: f32 = 0.0, rip: f32 = 0.0,
     /// Grows per hit on one target, grows per kill, kills outright below this health, blast on a kill.
     ramp: f32 = 0.0, feast: f32 = 0.0, cull: f32 = 0.0, boom: f32 = 0.0,
+    /// How much faster it is than others of its kind.
+    pace: f32 = 1.0,
     /// For neighbours: speed and damage. For the purse: per wave, per kill, on savings.
     rate: f32 = 0.0, aid: f32 = 0.0, earn: f32 = 0.0, loot: f32 = 0.0, bank: f32 = 0.0,
 }
@@ -135,16 +173,72 @@ fn nobody() -> (u64, u64) { (9, 9) }
 pub fn stat(k: u64, level: u64, path: u64) -> Stat {
     let q = raw(k, level, path)
     q.fam = family(k)
+    if k >= FUSED {
+        let (a, b) = parents(k)
+        let (p, r) = roots(path)
+        inherit(mut q, a, p)
+        inherit(mut q, b, r)
+        q.hurt = HURTS[make(k, path)]
+    }
     q
 }
+
+/// What a fused cell keeps of the way one of its parents had grown. What a hit leaves behind counts
+/// by the beat, so it is worth as much to a cell that strikes often as to one that takes its time.
+fn inherit(mut q: Stat, kind: u64, path: u64) {
+    let beats = q.every.to_f32() / 4.0
+    match kind * 2 + path - 1 {
+        // BARRAGE, MANY ARMS and SWARM: more at once. Lightning jumps on, and tar spreads.
+        0 | 2 | 6 => { if q.form == CHAIN { q.jumps += MORE_JUMPS } else if q.form == WEB { q.range *= 1.0 + WIDER } else { q.shots += if q.every == 1 { 1 } else { 2 } } }
+        // SHARPSHOOTER, BIG GULP and HEAVY LANCE hit harder, which stands in `HURTS`.
+        1 => { q.range *= 1.0 + FARTHER; q.pierce = 1.0 }
+        3 => {}
+        11 => { q.pierce = 1.0 }
+        // PLUG and TOXIC CLOT.
+        4 => { q.stun += if q.form == WEB { 1.2 } else { 0.9 } }
+        5 => { q.rip += 0.8 * beats; q.venom += 5.0 * (beats + 1.0) }
+        // TAGGER.
+        7 => { q.mark = if q.mark > 0.0 { 1.0 } else { TAGGED } }
+        // THROWBACK and ALLERGY.
+        8 => { q.push += 13.0 * beats }
+        9 => { q.venom += 15.0 * (beats + 1.0) }
+        // RAPID LANCE.
+        _ => { q.pace = 1.0 + FASTER }
+    }
+}
+pub const MORE_JUMPS: u64 = 5
+pub const WIDER: f32 = 0.30
+pub const FARTHER: f32 = 0.25
+pub const FASTER: f32 = 0.50
+pub const TAGGED: f32 = 0.60
+
+/// How hard each of the sixty hits: four for every pair, first both parents grown the first way,
+/// then the first one the other way, then the second one, then both.
+const HURTS: [f32; 60] = [
+    265.0, 200.0, 335.0, 310.0,
+    70.0, 49.0, 58.0, 45.0,
+    17.0, 19.0, 11.0, 20.0,
+    58.0, 45.0, 41.0, 47.0,
+    98.0, 66.0, 130.0, 105.0,
+    58.0, 74.0, 39.0, 50.0,
+    170.0, 215.0, 86.0, 110.0,
+    240.0, 305.0, 195.0, 250.0,
+    245.0, 310.0, 310.0, 660.0,
+    60.0, 54.0, 76.0, 64.0,
+    255.0, 170.0, 98.0, 64.0,
+    125.0, 110.0, 255.0, 275.0,
+    40.0, 29.0, 47.0, 45.0,
+    115.0, 150.0, 185.0, 330.0,
+    300.0, 135.0, 510.0, 330.0,
+]
 
 fn raw(k: u64, level: u64, path: u64) -> Stat {
     match k {
         NEUTRO => match level {
             1 => Stat { form: SHOT, cost: 50.0, range: 128.0, hurt: 13.0, every: 4 }
             2 => Stat { form: SHOT, cost: 60.0, range: 140.0, hurt: 13.0, every: 2 }
-            _ => if path == 1 { Stat { form: SHOT, cost: 150.0, range: 158.0, hurt: 14.0, every: 2, shots: 3 } }
-                 else { Stat { form: SHOT, cost: 150.0, range: 236.0, hurt: 84.0, every: 4, pierce: 1.0 } }
+            _ => if path == 1 { Stat { form: SHOT, cost: 150.0, range: 158.0, hurt: 16.0, every: 2, shots: 3 } }
+                 else { Stat { form: SHOT, cost: 150.0, range: 236.0, hurt: 80.0, every: 4, pierce: 1.0 } }
         }
         MACRO => match level {
             1 => Stat { form: GRAB, cost: 80.0, range: 98.0, hurt: 62.0, every: 8 }
@@ -161,14 +255,14 @@ fn raw(k: u64, level: u64, path: u64) -> Stat {
         BCELL => match level {
             1 => Stat { form: HOME, cost: 110.0, range: 250.0, hurt: 34.0, every: 8, mark: 0.30 }
             2 => Stat { form: HOME, cost: 110.0, range: 275.0, hurt: 36.0, every: 4, mark: 0.30 }
-            _ => if path == 1 { Stat { form: HOME, cost: 210.0, range: 310.0, hurt: 38.0, every: 4, shots: 3, mark: 0.30 } }
-                 else { Stat { form: HOME, cost: 210.0, range: 310.0, hurt: 40.0, every: 4, shots: 2, mark: 0.75 } }
+            _ => if path == 1 { Stat { form: HOME, cost: 210.0, range: 310.0, hurt: 44.0, every: 4, shots: 3, mark: 0.30 } }
+                 else { Stat { form: HOME, cost: 210.0, range: 310.0, hurt: 32.0, every: 4, shots: 2, mark: TAGGED } }
         }
         MAST => match level {
             1 => Stat { form: BURST, cost: 130.0, range: 104.0, hurt: 34.0, every: 8 }
             2 => Stat { form: BURST, cost: 130.0, range: 116.0, hurt: 58.0, every: 8 }
             _ => if path == 1 { Stat { form: BURST, cost: 230.0, range: 134.0, hurt: 92.0, every: 8, push: 18.0 } }
-                 else { Stat { form: BURST, cost: 230.0, range: 128.0, hurt: 56.0, every: 8, venom: 14.0 } }
+                 else { Stat { form: BURST, cost: 230.0, range: 128.0, hurt: 62.0, every: 8, venom: 17.0 } }
         }
         KILLER => match level {
             1 => Stat { form: LANCE, cost: 180.0, range: 300.0, hurt: 110.0, every: 16 }
@@ -186,22 +280,22 @@ fn raw(k: u64, level: u64, path: u64) -> Stat {
             2 => Stat { cost: 130.0, earn: 66.0 }
             _ => if path == 1 { Stat { cost: 220.0, earn: 130.0 } } else { Stat { cost: 220.0, earn: 66.0, bank: 0.04 } }
         }
-        // Fused cells, in the order `fusion` numbers them.
-        8 => Stat { form: GRAB, range: 156.0, hurt: 320.0, every: 4, shots: 4, feast: 0.01 }
-        9 => Stat { form: SHOT, range: 200.0, hurt: 70.0, every: 4, shots: 4, splash: 42.0, chill: 0.55, stun: 0.6 }
-        10 => Stat { form: HOME, range: 280.0, hurt: 66.0, every: 1, ramp: 0.12 }
-        11 => Stat { form: SHOT, range: 210.0, hurt: 60.0, every: 4, shots: 2, splash: 54.0, venom: 34.0 }
-        12 => Stat { form: CHAIN, range: 236.0, hurt: 160.0, every: 4, jumps: 7 }
-        13 => Stat { form: WEB, range: 158.0, hurt: 60.0, every: 4, chill: 0.74, rip: 1.6 }
-        14 => Stat { form: GRAB, range: 270.0, hurt: 200.0, every: 4, shots: 3, loot: 1.0 }
-        15 => Stat { form: GRAB, range: 150.0, hurt: 300.0, every: 4, shots: 2, boom: 0.45 }
-        16 => Stat { form: GRAB, range: 180.0, hurt: 240.0, every: 4, shots: 3, cull: 0.30 }
-        17 => Stat { form: HOME, range: 330.0, hurt: 70.0, every: 4, shots: 4, mark: 1.0, chill: 0.40 }
-        18 => Stat { form: BURST, range: 160.0, hurt: 250.0, every: 8, stun: 1.0 }
-        19 => Stat { form: LANCE, range: 440.0, hurt: 330.0, every: 8, stun: 1.4 }
-        20 => Stat { form: HOME, range: 390.0, hurt: 150.0, every: 4, splash: 76.0 }
-        21 => Stat { form: SNIPE, range: 2000.0, hurt: 1250.0, every: 8, pierce: 1.0 }
-        _ => Stat { form: BURST, range: 200.0, hurt: 620.0, every: 16 }
+        // Fused cells, in the order `fusion` numbers them: what the four of every pair have in common.
+        8 => Stat { form: GRAB, range: 156.0, every: 4, shots: 2, feast: 0.01 }
+        9 => Stat { form: SHOT, range: 200.0, every: 4, shots: 2, splash: 42.0, chill: 0.55 }
+        10 => Stat { form: HOME, range: 280.0, every: 1, ramp: 0.12 }
+        11 => Stat { form: SHOT, range: 210.0, every: 4, splash: 54.0, venom: 16.0 }
+        12 => Stat { form: CHAIN, range: 236.0, every: 4, jumps: 4 }
+        13 => Stat { form: WEB, range: 150.0, every: 4, chill: 0.74 }
+        14 => Stat { form: GRAB, range: 270.0, every: 4, shots: 2, loot: 1.0 }
+        15 => Stat { form: GRAB, range: 150.0, every: 4, shots: 2, boom: 0.45 }
+        16 => Stat { form: GRAB, range: 180.0, every: 4, shots: 2, cull: 0.30 }
+        17 => Stat { form: HOME, range: 330.0, every: 4, shots: 2, mark: TAGGED, chill: 0.40 }
+        18 => Stat { form: BURST, range: 160.0, every: 8, stun: 0.6 }
+        19 => Stat { form: LANCE, range: 440.0, every: 8, stun: 0.8 }
+        20 => Stat { form: HOME, range: 390.0, every: 4, splash: 76.0 }
+        21 => Stat { form: SNIPE, range: 2000.0, every: 8, shots: 2 }
+        _ => Stat { form: BURST, range: 200.0, every: 16 }
     }
 }
 
@@ -209,32 +303,69 @@ pub const FUSE_COST: f32 = 200.0
 /// How close two cells must stand to fuse.
 pub const FUSE_REACH: f32 = 86.0
 
-const NAMES: [str; 23] = [
-    "NEUTROPHIL", "MACROPHAGE", "PLATELET", "B CELL", "MAST CELL", "KILLER T", "HELPER T", "MARROW",
-    "DEVOURER", "NET CASTER", "TRACER", "ACID THROWER", "STORM CELL", "TAR PIT", "HARVESTER", "DETONATOR", "EXECUTIONER",
-    "PAINTER", "THUMPER", "NAIL GUN", "MORTAR", "SNIPER", "SUPERNOVA",
+const NAMES: [str; 8] = ["NEUTROPHIL", "MACROPHAGE", "PLATELET", "B CELL", "MAST CELL", "KILLER T", "HELPER T", "MARROW"]
+/// The names of all sixty, in the order of `make`: under each other the pairs, and beside each other
+/// what they become when both parents grew the first way, the first one the other way, the second
+/// one the other way, or both.
+const MADE: [str; 60] = [
+    "KRAKEN", "ANGLER", "GLUTTON", "DEVOURER",
+    "NET CASTER", "TRAPPER", "SPIDER", "MAN OF WAR",
+    "LOCUSTS", "SEEKER", "TRACER", "BLOODHOUND",
+    "GEYSER", "ACID THROWER", "ACID RAIN", "COBRA",
+    "STORM CELL", "LIVE WIRE", "TEMPEST", "THUNDERBOLT",
+    "QUICKSAND", "SINKHOLE", "SWAMP", "TAR PIT",
+    "TRAWLER", "HARVESTER", "COLLECTOR", "BOUNTY HUNTER",
+    "FIRECRACKER", "DETONATOR", "STINK BOMB", "PUFFERFISH",
+    "GUILLOTINE", "BUTCHER", "REAPER", "EXECUTIONER",
+    "GLUE GUN", "GRAFFITI", "PAINTER", "TATTOOIST",
+    "THUMPER", "SLEDGEHAMMER", "TEAR GAS", "MELTDOWN",
+    "NAIL GUN", "BUZZ SAW", "HARPOON", "CAN OPENER",
+    "MORTAR", "FLARE GUN", "HORNET NEST", "POISON IVY",
+    "GUNSLINGER", "SPOTTER", "SNIPER", "HEADHUNTER",
+    "PULSAR", "SOLAR WIND", "BIG BANG", "SUPERNOVA",
 ]
 const SAYS: [str; 23] = [
     "FAST, STEADY SHOTS", "GRABS INVADERS AND SWALLOWS THEM WHOLE", "CLOTS THE STREAM AND SLOWS EVERYTHING IN IT",
-    "HOMING ANTIBODIES. TAGGED INVADERS TAKE 30% MORE", "BURSTS, HITTING EVERYTHING AROUND IT", "A LANCE THROUGH EVERYTHING IN LINE",
-    "NEVER FIGHTS. MAKES CELLS AROUND IT FASTER", "NEVER FIGHTS. MAKES ENERGY AFTER EVERY WAVE",
-    "EVERY KILL MAKES IT 1% STRONGER, FOR GOOD", "NETS THAT STOP WHOLE GROUPS", "EVERY HIT ON ONE TARGET HURTS MORE",
-    "SPLASHES ACID THAT KEEPS EATING", "LIGHTNING THAT JUMPS SEVEN TIMES", "DEEP TAR THAT TEARS OFF ARMOUR",
-    "DOUBLE ENERGY FOR ALL IT KILLS", "WHAT IT KILLS EXPLODES", "FINISHES ANYTHING BELOW 30% HEALTH",
-    "PAINTED INVADERS TAKE DOUBLE DAMAGE", "SHOCKWAVES THAT STOP EVERYTHING", "NAILS A WHOLE LINE TO THE SPOT",
-    "HOMING BOMBS FROM FAR AWAY", "HITS THE STRONGEST INVADER ANYWHERE", "ONE GIANT BLAST EVERY BAR",
+    "HOMING ANTIBODIES. TAGGED INVADERS TAKE 30% MORE", "SPILLS ITS GRAINS OVER EVERYTHING AROUND IT", "A LANCE THROUGH EVERYTHING IN LINE",
+    "NEVER FIGHTS. MAKES CELLS AROUND IT FASTER", "NEVER FIGHTS. GIVES ENERGY AFTER EVERY WAVE",
+    "1% STRONGER PER KILL, UP TO 4 TIMES", "NETS THAT SLOW WHOLE GROUPS", "EVERY HIT ON ONE TARGET HURTS MORE",
+    "SPLASHES ACID THAT KEEPS EATING", "LIGHTNING THAT JUMPS ON AND ON", "TAR SO DEEP THAT EVERYTHING CRAWLS",
+    "DOUBLE ENERGY FOR ALL IT KILLS", "WHAT IT KILLS EXPLODES", "FINISHES BELOW 30% HEALTH (BOSSES 9%)",
+    "PAINTED INVADERS TAKE FAR MORE DAMAGE", "SHOCKWAVES THAT STOP EVERYTHING", "NAILS A WHOLE LINE TO THE SPOT",
+    "HOMING BOMBS FROM FAR AWAY", "HITS THE STRONGEST INVADERS ANYWHERE", "GIANT BLASTS, FAR APART",
 ]
-pub fn cell_name(k: u64) -> str { NAMES[k] }
+/// What a cell is called; for a fused one that depends on how its parents had grown.
+pub fn cell_name(k: u64, path: u64) -> str { if k < FUSED { NAMES[k] } else { MADE[make(k, path)] } }
+/// What a cell does; the four that a pair can make have this in common.
 pub fn cell_says(k: u64) -> str { SAYS[k] }
 
+/// What a fused cell still has from one of its parents, in a few words.
+pub fn keeps(k: u64, path: u64, second: bool) -> str {
+    let (a, b) = parents(k)
+    let (p, r) = roots(path)
+    let q = raw(k, 4, 0)
+    match (if second { b * 2 + r } else { a * 2 + p }) - 1 {
+        0 | 2 | 6 => match q.form { CHAIN => "+5 JUMPS", WEB => "+30% REACH", _ => if q.every == 1 { "+1 TARGET" } else { "+2 TARGETS" } }
+        1 => "+25% REACH, IGNORES ARMOUR"
+        3 => "BIGGER BITES"
+        4 => if q.stun > 0.0 { "STOPS THEM LONGER" } else { "STOPS THEM" }
+        5 => "EATS ARMOUR AND HEALTH"
+        7 => if q.mark > 0.0 { "THEY TAKE DOUBLE DAMAGE" } else { "TAGGED TAKE 60% MORE" }
+        8 => "THROWS THEM BACK"
+        9 => "LEAVES POISON BEHIND"
+        10 => "50% FASTER"
+        _ => "HEAVY, IGNORES ARMOUR"
+    }
+}
+
 const PATHS: [str; 16] = [
-    "BARRAGE", "SHARPSHOOTER", "MANY ARMS", "BIG GULP", "FREEZER", "ACID CLOT", "SWARM", "TAGGER",
+    "BARRAGE", "SHARPSHOOTER", "MANY ARMS", "BIG GULP", "PLUG", "TOXIC CLOT", "SWARM", "TAGGER",
     "THROWBACK", "ALLERGY", "RAPID LANCE", "HEAVY LANCE", "DRUMMER", "COACH", "RICH MARROW", "VAULT",
 ]
 const GAINS: [str; 16] = [
     "THREE SHOTS AT A TIME", "FAR, HARD, IGNORES ARMOUR", "FOUR ARMS", "ONE ENORMOUS BITE",
-    "STOPS THE STREAM EVERY BAR", "EATS ARMOUR AND HEALTH", "THREE ANTIBODIES", "TAGGED TAKE 75% MORE",
-    "THROWS INVADERS BACK", "LEAVES POISON BEHIND", "FOUR TIMES AS FAST", "HUGE, IGNORES ARMOUR",
+    "STOPS THE STREAM EVERY 4 BEATS", "EATS ARMOUR AND HEALTH", "THREE ANTIBODIES", "TAGGED TAKE 60% MORE",
+    "THROWS INVADERS BACK", "LEAVES POISON BEHIND", "TWICE AS FAST AGAIN", "HUGE, IGNORES ARMOUR",
     "NEIGHBOURS 50% FASTER", "NEIGHBOURS HIT 30% HARDER", "DOUBLE THE ENERGY", "4% MORE INTEREST",
 ]
 pub fn path_name(k: u64, path: u64) -> str { PATHS[k * 2 + path - 1] }
@@ -245,91 +376,136 @@ pub fn second_says(k: u64) -> str { SECOND[k] }
 pub const RULES: [str; 5] = ["FIRST", "LAST", "STRONGEST", "CLOSEST", "WEAK TO IT"]
 pub fn picks_target(s: Stat) -> bool { s.form != WEB && s.form != BURST && s.form != IDLE }
 
-// ---- immune memory: a choice of three after every fourth wave ------------------------------------
+// ---- immune memory: a choice of three after every second wave ------------------------------------
 
-pub const CARDS: u64 = 12
-const CARD_NAMES: [str; 12] = [
+pub const KNOWS: u64 = 0
+pub const SAVINGS: u64 = 3
+pub const REACH: u64 = 4
+pub const LEAN: u64 = 5
+pub const ANGER: u64 = 6
+pub const FUSING: u64 = 9
+pub const BLOOD: u64 = 10
+pub const SUGAR: u64 = 11
+pub const OPSONIN: u64 = 12
+pub const HISTAMINE: u64 = 13
+pub const IRON: u64 = 14
+pub const STUCK: u64 = 15
+pub const DEEP: u64 = 16
+pub const GROWTH: u64 = 17
+pub const SWARM: u64 = 18
+pub const COMPLEMENT: u64 = 19
+pub const ELDERS: u64 = 20
+pub const MASTERS: u64 = 21
+// From here on a card has to be earned with a feat, in the same order as the feats.
+pub const SLEEP: u64 = 22
+pub const DEFENSIN: u64 = 23
+pub const SHOCK: u64 = 24
+pub const HEAT: u64 = 25
+pub const CLONES: u64 = 26
+pub const NODES: u64 = 27
+pub const LONE: u64 = 28
+pub const STAND: u64 = 29
+pub const VENOM: u64 = 30
+pub const TRAINED: u64 = 31
+pub const STORM: u64 = 32
+pub const CLOSE: u64 = 33
+pub const CARDS: u64 = 34
+/// The first card that starts locked.
+pub const LOCKED: u64 = 22
+
+const CARD_NAMES: [str; 34] = [
     "KNOWS BACTERIA", "KNOWS VIRUSES", "KNOWS PARASITES", "SAVINGS", "LONG REACH", "LEAN BODY",
     "HUNGRY EATERS", "SHARP HUNTERS", "ANGRY INFLAMERS", "EASY FUSION", "TRANSFUSION", "SUGAR RUSH",
+    "OPSONINS", "HISTAMINE", "IRON LOCK", "STUCK FAST", "DEEP MARROW", "GROWTH FACTOR",
+    "SWARM CALL", "COMPLEMENT", "MEMORY CELLS", "MASTER CELLS",
+    "GOOD SLEEP", "DEFENSINS", "ADRENALINE", "HOT BLOOD", "CLONES", "BIG NODES",
+    "LONE HUNTERS", "LAST STAND", "SPREADING POISON", "TRAINED CELLS", "CYTOKINE STORM", "CLOSE RANKS",
 ]
-const CARD_SAYS: [str; 12] = [
+const CARD_SAYS: [str; 34] = [
     "ALL CELLS HIT BACTERIA 25% HARDER", "ALL CELLS HIT VIRUSES 25% HARDER", "ALL CELLS HIT PARASITES 25% HARDER",
-    "3% MORE INTEREST ON UNSPENT ENERGY", "ALL CELLS REACH 12% FURTHER", "CELLS AND UPGRADES COST 12% LESS",
+    "3% MORE INTEREST ON UNSPENT ENERGY", "ALL CELLS REACH 8% FURTHER", "CELLS AND GROWING COST 8% LESS",
     "NEUTROPHILS AND MACROPHAGES HIT 25% HARDER", "B CELLS AND KILLER T HIT 25% HARDER", "PLATELETS AND MAST CELLS HIT 25% HARDER",
     "FUSING COSTS HALF", "FIVE EXTRA LIVES", "ENERGY RIGHT NOW",
+    "NEUTROPHILS AND MACROPHAGES HIT INVADERS TAGGED BY B CELLS 50% HARDER", "EVERY BURST SLOWS INVADERS BY 35%", "ALL INVADERS HAVE 8% LESS HEALTH",
+    "SLOWED INVADERS TAKE 25% MORE DAMAGE", "MARROW GIVES 50% MORE ENERGY", "GROWING A CELL COSTS 15% LESS",
+    "A KILL MAKES NEUTROPHILS AND MACROPHAGES NEAR IT STRIKE AGAIN AT ONCE", "EVERY KILL PUNCHES HOLES IN THE INVADERS AROUND IT", "NEW CELLS START WITH TWO DOTS", "FUSED CELLS HIT 30% HARDER",
+    "A WAVE WITHOUT LOSING A LIFE GIVES ONE BACK", "ALL CELLS IGNORE HALF OF ALL ARMOUR", "WHEN THE HEART STOPS, IT STARTS AGAIN ONCE WITH 6 LIVES", "EVERY DEGREE OF FEVER MAKES CELLS HIT 10% HARDER",
+    "EVERY FOURTH CELL YOU PLACE IS FREE", "LYMPH NODES WORK TWICE AS HARD", "CELLS WITHOUT NEIGHBOURS HIT 40% HARDER", "EVERY LIFE YOU LOST MAKES CELLS HIT 3% HARDER",
+    "POISON JUMPS ON WHEN ITS VICTIM DIES", "EVERY 20 KILLS A CELL HITS 5% HARDER, UP TO 60%", "CELLS ARE 25% FASTER, BUT YOU LOSE TWICE AS MANY LIVES", "EVERY NEIGHBOUR MAKES A CELL HIT 8% HARDER",
 ]
 pub fn card_name(c: u64) -> str { CARD_NAMES[c] }
 pub fn card_says(c: u64) -> str { CARD_SAYS[c] }
+/// Rare cards change the rules. A boss leaves them behind.
+pub fn rare(c: u64) -> bool { (c >= SWARM && c <= MASTERS) || c == SHOCK || c == CLONES || c == TRAINED || c == STORM }
+/// How often a card may be taken in one run.
+pub fn most(c: u64) -> u64 { if c == LEAN || c == IRON || c == STUCK || c == SAVINGS { 2 } else if c == GROWTH || c == FUSING || c == DEFENSIN || c == SLEEP || c == HISTAMINE || c == VENOM || c == HEAT || c == OPSONIN || c == NODES || c == STAND || rare(c) { 1 } else { 3 } }
 /// Waves that end with a choice.
-pub fn teaches(n: u64) -> bool { n % 4 == 3 && n != 19 }
+pub fn teaches(n: u64) -> bool { n % 2 == 0 }
 
-// ---- waves -------------------------------------------------------------------------------------
+// ---- feats: each opens a card ----------------------------------------------------------------------
+
+pub const FEATS: u64 = 12
+const FEAT_SAYS: [str; 12] = [
+    "HOLD THE CUT", "HOLD THE LUNGS", "HOLD THE HEART", "RUN A FEVER OF 39 DEGREES", "FUSE 3 CELLS IN ONE RUN", "CATCH 3 IRON THIEVES IN ONE RUN",
+    "10 WAVES IN A ROW WITHOUT LOSING A LIFE", "LOSE 10 LIVES AND STILL WIN", "BEAT THE MEASLES, THE BIOFILM AND THE FLUKES", "A CELL WITH 150 KILLS", "GROW ONE FUSED CELL 3 TIMES", "HAVE 20 CELLS AT ONCE",
+]
+pub fn feat_says(f: u64) -> str { FEAT_SAYS[f] }
+
+// ---- strains: every win breeds a harder one --------------------------------------------------------
+
+pub const STRAINS: u64 = 8
+const STRAIN_SAYS: [str; 8] = [
+    "THE COMMON STRAIN", "MUTANTS: SOME CARRY SLIME, HEAL OTHERS OR GET UP AGAIN", "GIANTS: FROM WAVE 6 ON, EVERY THIRD WAVE HAS ONE", "THE HEART HAS ONLY 12 LIVES",
+    "INVADERS MOVE 12% FASTER", "INVADERS RESIST WHAT KILLED MOST OF THE LAST WAVE", "LESS ENERGY FROM KILLS, AND HARDLY ANY REST", "EVERY BOSS BRINGS A SECOND ONE",
+]
+/// The rule that strain `s` (from 1) adds to all those before it.
+pub fn strain_says(s: u64) -> str { STRAIN_SAYS[s - 1] }
+
+// ---- lymph nodes -----------------------------------------------------------------------------------
+
+/// How close a cell must stand to a swollen lymph node to be helped by it.
+pub const LYMPH: f32 = 78.0
+const GIFTS: [str; 3] = ["30% HARDER", "25% FASTER", "20% FURTHER"]
+pub fn gift_says(g: u64) -> str { GIFTS[g] }
+
+// ---- how hard it gets ------------------------------------------------------------------------------
 
 /// `count` invaders, one every `gap` beats, starting `at` beats in, at entry `door` (9 = all in turn).
-@derive(Copy) pub struct Group { kind: u64 = 0, count: u64 = 0, gap: f32 = 1.0, at: f32 = 0.0, door: u64 = 9, slime: bool = false, medic: bool = false, dormant: bool = false }
+@derive(Copy, Eq) pub struct Group { kind: u64 = 0, count: u64 = 0, gap: f32 = 1.0, at: f32 = 0.0, door: u64 = 9, slime: bool = false, medic: bool = false, dormant: bool = false, giant: bool = false }
 pub const WAVES: u64 = 20
-
-/// Letter, count, gap in quarter beats; then `@` start beat, `/` entry, and traits:
-/// `+` slime coat, `*` heals others when it dies, `!` gets up again once.
-const PLAN: [str; 60] = [
-    "C8:4", "C14:2", "R10:3", "V8:4 C12:2@6", "S3:12 R10:2@4", "C14:2+", "V14:2 S4:6@6", "F3:12 C20:1@6", "R26:1 S5:6@6", "L3:12 C18:2+@4",
-    "V18:2 F4:8@6", "W16:2 R14:2@10", "C36:1* S8:4@8", "R24:2+ F5:6@6", "L5:8 V20:2@6", "S14:3! C30:1@8", "W24:2 F6:6@10", "R40:1* L5:8@6", "C40:1+ S14:3!@6 F6:4@14", "P1:4 R30:2@10 L5:8@16",
-
-    "C12:3", "V10:3", "R16:2", "V16:2 C14:2@6", "F4:8 V12:2@8", "S8:4 R14:2+@8", "V22:2*", "L4:8 C24:1@6", "W12:2/0 W12:2/1@8", "P1:4 V14:3@10",
-    "R36:1 S8:4@6", "F8:4 V20:2+@6", "L7:6 R20:2@8", "C44:1! S10:4@10", "V36:1* F6:6@10", "W18:2/0 W18:2/1@6 L5:8@14", "S22:2+ C30:1@10", "L9:4* V24:2@8", "F12:3! R44:1@8 S12:3@16", "T1:4 V30:2@8 L6:8@14 S14:4@22",
-
-    "R14:3", "C28:1", "V18:2 S4:8@6", "F6:6 C20:1@6", "R32:1+", "L6:6 V18:2@6", "W12:2/0 W12:2/1@4 W8:2/2@8", "S16:3 F6:6@8", "V34:1* R20:2@8", "P1:4/1 L5:8@6 C30:1@12",
-    "F10:4! S12:3@8", "R50:1 L7:6@8", "V40:1+ F8:6@10", "W18:2/0 W18:2/1@4 W18:2/2@8", "L12:4 C50:1*@8", "S28:2! V30:2@10", "P2:32 F10:4@8", "L12:3+ R50:1@8", "F14:3* W20:2/0@8 W20:2/2@14 S20:2!@20", "T1:4/0 P1:4/1@10 L10:6@12 V40:1@22 R40:1@30",
-]
+/// A fungus comes in threads of at most this many cells, and a thread takes one way in.
+pub const LINKS: u64 = 12
 
 /// How many of its ways in the infection has found by wave `n`. At the heart it starts in the two
 /// veins from the arms and the head, then comes up from below, and at last through the lungs.
-pub fn ways(map: u64, n: u64) -> u64 { if map < 2 { 9 } else if n < 6 { 2 } else if n < 11 { 3 } else { 4 } }
-
-pub fn wave(map: u64, n: u64) -> Vec<Group> {
-    // Endless waves borrow from every map and pile on traits.
-    if n > WAVES {
-        let q = read(PLAN[(n * 7 + map * 20 + n / 3) % 3 * 20 + 9 + n % 11])
-        for i in 0..q.len() { if n % 3 == 0 { q[i].slime = true }; if n % 4 == 1 { q[i].dormant = true }; if n % 5 == 2 { q[i].medic = true }; q[i].count += q[i].count * (n - WAVES) / 24; q[i].door = 9 }
-        return q
-    }
-    read(PLAN[map * 20 + n - 1])
-}
-
-fn read(code: [u8]) -> Vec<Group> {
-    let out: Vec<Group> = []
-    let q = Group {}
-    // Which number the digits belong to: 0 count, 1 gap, 2 start, 3 entry.
-    let slot: u64 = 0
-    let v: u64 = 0
-    for i in 0..=code.len() {
-        let b: u8 = if i < code.len() { code[i] } else { 32u8 }
-        if b >= 48u8 && b <= 57u8 { v = v * 10 + (b - 48u8).to_u64(); continue }
-        if slot == 0 { q.count = v } else if slot == 1 { q.gap = v.to_f32() * 0.25 } else if slot == 2 { q.at = v.to_f32() } else if slot == 3 { q.door = v }
-        slot = 9
-        v = 0
-        match b {
-            58u8 => { slot = 1 }
-            64u8 => { slot = 2 }
-            47u8 => { slot = 3 }
-            43u8 => { q.slime = true }
-            42u8 => { q.medic = true }
-            33u8 => { q.dormant = true }
-            32u8 => { if q.count > 0 { out.push(q) }; q = Group {} }
-            _ => { slot = 0; q.kind = match b { 67u8 => COCCUS, 82u8 => ROD, 86u8 => VIRUS, 83u8 => SPIRAL, 70u8 => SPORE, 87u8 => WORM, 76u8 => FAT, 80u8 => PHAGE, _ => TUMOUR } }
-        }
-    }
-    out
-}
+pub fn ways(map: u64, n: u64) -> u64 { if map < 2 { 9 } else if n < 7 { 2 } else if n < 13 { 3 } else { 4 } }
 
 /// Invaders toughen as an infection wears on, and without end after the last wave.
 pub fn toughness(map: u64, n: u64) -> f32 {
-    let u = (std.num.min(n, WAVES) - 1).to_f32()
-    let base = match map { 0 => 1.0 + u * 0.16 + u * u * 0.032, 1 => 1.2 + u * 0.23 + u * u * 0.053, _ => 1.1 + u * 0.20 + u * u * 0.042 }
-    if n > WAVES { base * std.f32.exp2((n - WAVES).to_f32() * 0.17) } else { base }
+    let u = (n - 1).to_f32()
+    // A defence that is looked after grows by a share every wave, and that share grows too; so do they.
+    let late = std.f32.min(u, 24.0)
+    match map { 0 => std.f32.exp2(u * 0.215 + late * u * 0.0034), 1 => 1.2 * std.f32.exp2(u * 0.205 + late * u * 0.0032), _ => 1.1 * std.f32.exp2(u * 0.180 + late * u * 0.0036) }
+}
+/// Every strain toughens faster than the last: the lead is small in the first waves and large in the end.
+pub fn virulence(map: u64, strain: u64, n: u64) -> f32 {
+    let u = std.num.min(n, 30).to_f32()
+    let one = 1.0 + (if map == 2 { 0.00026f32 } else { 0.00070f32 }) * u * u
+    let k: f32 = 1.0
+    for _ in 1..strain { k *= one }
+    k
 }
 /// Bosses are already big; they grow more slowly.
-pub fn boss_scale(map: u64, n: u64) -> f32 { toughness(map, n) * 0.40 }
+/// Where there are more ways in the boss takes the longest, past more of your cells: there it is tougher.
+pub fn boss_scale(map: u64, n: u64) -> f32 { toughness(map, n) * (if n == WAVES { match map { 0 => 0.30f32, 1 => 0.48f32, _ => 0.75f32 } } else { match map { 0 => 0.42f32, 1 => 0.67f32, _ => 0.80f32 } }) }
 pub fn armour_at(n: u64) -> f32 { 1.0 + (n - 1).to_f32() * 0.22 }
 /// Energy for surviving wave `n`.
 pub fn reward(n: u64) -> f32 { 40.0 + std.num.min(n, 30).to_f32() * 9.0 }
+/// What an iron thief carries in wave `n`.
+pub fn treasure(n: u64) -> f32 { 30.0 + std.num.min(n, 40).to_f32() * 7.0 }
+/// What a fused cell gains each time it ripens: that much harder, faster or further, the same three
+/// ways in which a lymph node helps. All three are worth the same to the body as a whole, but not to
+/// every cell.
+pub const RIPENS: f32 = 0.20
+/// Growing a fused cell once more, after `n` times.
+pub fn ripe_cost(n: u64) -> f32 { (100.0 * std.f32.exp2(std.num.min(n, 24).to_f32() * 0.45) / 10.0).round() * 10.0 }

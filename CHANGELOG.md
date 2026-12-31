@@ -1,5 +1,51 @@
 # Changes
 
+## 1.1.0 (31 December 2026)
+
+Every run is another one now, there is always a reason to start the next, and it plays in a browser too.
+
+- **In your browser.** The same game, picture and sound as on the Mac, at
+  [rickthegreatest.github.io/bloodstream](https://rickthegreatest.github.io/bloodstream/).
+- **Drawn anew each time.** The waves, the boss halfway and the swollen lymph nodes differ from run to
+  run. What is coming can be seen from the start.
+- **New invaders.** Three bosses to meet halfway instead of one: a biofilm that keeps growing slime, a pair
+  of blood flukes that lay eggs and split up at half their health, and the measles, which makes you forget a
+  card if it gets through. Golden iron thieves are worth catching, and giants come with the harder strains.
+- **Closer to real life.** Every invader and every cell was checked against the literature. What could not be
+  true has changed: the bacteriophage (harmless to people) is now the measles, cholesterol is malaria, the
+  fungus that put cells to sleep a trypanosome, the blood worm a thread of fungus, and the tumour sheds cells
+  of its own. The README tells what is real and what is made up.
+- **Lymph nodes** make the cells beside them stronger, faster or further reaching.
+- **Fever.** Calling a wave early now heats the body: a faster heart, faster cells, more energy and more
+  score, until it gets dangerous. The music heats up with it.
+- **Memory after every second wave** instead of four times a run, from 34 cards instead of 12. Three
+  others can be dealt for energy, or the cards left for energy.
+- **Sixty fused cells** instead of fifteen. What a fusion becomes depends on the path that each of the two
+  had taken, so every pair can make four different cells, each with a name, a look and a way to fight of its
+  own. The book keeps count of the ones you have made.
+- **Fused cells ripen** as often as you can pay for it: harder, faster or further, as you choose each time.
+- **Eight strains for each level**, twelve feats that each open a card, a score, and one infection a day
+  that is the same for everyone.
+- **After each wave** a few lines tell what it paid, which cell did best and what got through. After a
+  defeat you see which invaders took your lives and which cells would have helped.
+- **A run can wait.** Leave it, and go on later from the last break between two waves.
+- **Shown, not told.** Instead of lines of text a hand does it before you: building, starting, growing, fusing.
+  Before a boss you see who comes, which cells beat it, and how many lives it takes. An infected cell closes
+  around its virus, and you watch one become three before it bursts.
+- An alarm when an invader comes close to the heart, and a book with every cell, fusion, feat and invader.
+- Before the first wave, arrows run along the whole way to the heart. Shapes show with every wave to come, a
+  growth step tells what it will do before you pay for it, and 3, 6, 8 and 9 no longer look alike. Energy flies
+  from every kill to where it is counted.
+- **Mended.** A fungus thread stays in one piece until you cut it. The freezer and the plug stop the stream
+  whichever cell they are; that used to work only for your first and your fifth. The harvester doubles every
+  kill, a storm cell can no longer end the program (it was very rare), and a win counts at once, also for
+  whoever leaves during the last blow. Shock waves roll under the panels: they used to bend the words on
+  them, for as long as the book was open. On a Mac the yellow button puts the game on hold; it used to end
+  it. And a game that nobody sees leaves the computer alone, where it used to go on painting at full power.
+- Every picture takes about a sixth less work than before.
+- All three levels balanced again, with thousands of runs by robots. For a casual player the last wave is
+  now the hardest one on every level.
+
 ## 1.0.3 (30 December 2026)
 
 - Blood and invaders lie in the veins: whatever reaches the edge of a wall is cut off by it and goes

@@ -1,0 +1,80 @@
+/// The laboratory: robots play whole runs, faster than any person could, and tell how they went.
+/// `blood build bloodstream.lab.main --release -o bloodstream-lab`, then
+/// `bloodstream-lab MAP STYLE STRAIN SEED COUNT`: one line for each run.
+namespace bloodstream.lab
+
+fn pad(s: str, n: u64) -> str { let out = s.clone(); while out.len() < n { out = " $out" }; out }
+
+/// Plays one run and tells wave by wave what happened, or with `brief` only how it ended.
+pub fn feel(which: u64, seed: u32, style: u64, strain: u64, brief: bool) -> str { tuned(which, seed, style, strain, brief, []) }
+/// The same with every wave made harder or easier by a share, in thousandths.
+fn tuned(which: u64, seed: u32, style: u64, strain: u64, brief: bool, hard: [u64]) -> str {
+    let g = bloodstream.game.Game.begin(bloodstream.run.Plan.new(which, seed, strain), 100)
+    // Styles from 1000 on leave something out, to see what it is worth: 1 the new cards, 2 the lymph
+    // nodes, 4 ripening, 8 cards altogether.
+    let without = style / 1000
+    let style = style % 1000
+    if without % 2 == 1 { for c in 12..bloodstream.cast.CARDS { g.open[c] = false } }
+    if without / 2 % 2 == 1 { g.plan.lymph.clear() }
+    let bare = without / 8 % 2 == 1
+    // 32, 64 and 96: fused cells ripen faster, further, or each way in turn, instead of harder.
+    // 16 plays on after the win until the heart stops, without any new card: how strong was this run?
+    let far = without / 16 % 2 == 1
+    for i in 0..std.num.min(hard.len(), g.plan.hard.len()) { g.plan.hard[i] = hard[i].to_f32() / 1000.0 }
+    let b = bloodstream.bot.Bot.new(g, style)
+    b.patient = without / 4 % 2 == 1
+    b.taste = without / 32 % 4
+    // 128 times 1 to 12: one kind of fighter always grows one way (1 and 2: the ways of the first).
+    if without >= 128 { let way = without / 128 - 1; b.paths[way / 2] = 1 + way % 2 }
+    let wave: u64 = 0
+    let near: f32 = 0.0
+    let lives = g.lives
+    let start: f32 = 0.0
+    let idle: f32 = 0.0
+    let acts: u64 = 0
+    let line = "map $which style $style seed $seed strain $strain, leans to ${bloodstream.cast.CLASSES[g.plan.lean]}, ${bloodstream.cast.foe_name(g.plan.boss)}\n  wave  secs  near%  lost  saved  acts  fever"
+    let short = ""
+    while g.state < bloodstream.game.WON && g.time < (if far { 5400.0f32 } else { 1800.0f32 }) {
+        let had = g.guards.len()
+        let sum: u64 = 0
+        for t in g.guards { sum += t.level + t.ripe }
+        if bare || far && g.wave >= 20 { g.offer.clear() }
+        b.play(mut g)
+        let now: u64 = 0
+        for t in g.guards { now += t.level + t.ripe }
+        if now != sum || g.guards.len() != had { acts += 1 }
+        g.step(1.0 / 60.0)
+        g.pings.clear()
+        near = near.max(g.near)
+        if far && g.state == bloodstream.game.WON { g.go_endless() }
+        if g.wave != wave || g.state >= bloodstream.game.WON {
+            if wave > 0 {
+                line = "$line\n  ${pad("$wave", 4)}  ${pad("${(g.time - start).to_u64()}", 4)}  ${pad("${(near * 100.0).to_u64()}", 5)}  ${pad("${lives - g.lives}", 4)}  ${pad("${idle.to_u64()}", 5)}  ${pad("$acts", 4)}  ${pad("${(g.warm * 10.0).to_u64()}", 5)}"
+                short = "$short ${(near * 100.0).min(99.0).to_u64()}"
+            }
+            wave = g.wave
+            near = 0.0
+            lives = g.lives
+            start = g.time
+            idle = g.energy
+            acts = 0
+        }
+    }
+    let end = "${if g.state == bloodstream.game.WON { "WON " } else { "lost" }} wave ${pad("${g.wave}", 2)} lives ${pad("${g.lives}", 2)} ${pad("${g.time.to_u64()}", 4)} s cells ${pad("${g.guards.len()}", 2)} left ${pad("${g.energy.to_u64()}", 5)} score ${pad("${g.score}", 6)}"
+    let cards = ""
+    for c in 0..g.known.len() { if g.known[c] > 0 { cards = "$cards $c:${g.known[c]}" } }
+    if far { return "e$which w${g.wave} f${(g.foes.len() + g.due.len())} l${g.guards.len()}$cards" }
+    if brief { "m$which st$style sd$seed x$strain ${bloodstream.cast.foe_name(g.plan.boss)} $end |$short" } else { "$line\n  $end" }
+}
+
+fn num(args: [str], i: u64, or: u64) -> u64 { if args.len() > i { std.num.parse_u64(args[i]) ?? or } else { or } }
+pub fn main() -> u8 needs { std.sys.Stdio } {
+    provide { std.sys.SystemEnv } {
+        let args = std.os.args()
+        let first = num(args, 3, 1)
+        let hard: Vec<u64> = []
+        for i in 5..args.len() { hard.push(num(args, i, 1000)) }
+        for i in 0..num(args, 4, 1) { std.sys.Stdio.eprintln(tuned(num(args, 0, 0), ((first + i) * 7919 + 5).to_u32(), num(args, 1, 1), num(args, 2, 1), true, hard)) }
+    }
+    0
+}

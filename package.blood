@@ -1,7 +1,8 @@
-/// Bloodstream: a tower defense inside a human body. Every line is Blood; it talks straight to macOS.
+/// Bloodstream: a tower defense inside a human body. Every line is Blood; it talks straight to macOS,
+/// and src/web.blood lets a web page run it too.
 Package {
     name: "bloodstream"
-    version: "1.0.3"
+    version: "1.1.0"
     toolchain: "0.0.26"
     src: "src"
     entry: "bloodstream.main"
@@ -12,7 +13,7 @@ Package {
             "NSApplication", "NSWindow", "NSString", "NSDate", "NSColor", "NSCursor", "CAMetalLayer",
             "sharedApplication", "setActivationPolicy:", "activateIgnoringOtherApps:", "finishLaunching",
             "alloc", "init", "initWithContentRect:styleMask:backing:defer:", "setTitle:", "makeKeyAndOrderFront:", "center",
-            "setReleasedWhenClosed:", "isVisible", "isKeyWindow", "contentView", "setWantsLayer:", "setLayer:", "setOpaque:",
+            "setReleasedWhenClosed:", "isVisible", "isMiniaturized", "isHidden", "occlusionState", "isKeyWindow", "contentView", "setWantsLayer:", "setLayer:", "setOpaque:",
             "setAcceptsMouseMovedEvents:", "setContentAspectRatio:", "setContentMinSize:", "setCollectionBehavior:", "toggleFullScreen:",
             "setBackgroundColor:", "blackColor", "setAppearance:", "setTitlebarAppearsTransparent:", "bounds",
             "stringWithUTF8String:", "dateWithTimeIntervalSinceNow:",
@@ -24,6 +25,8 @@ Package {
             "MTLCreateSystemDefaultDevice", "objc_autoreleasePoolPush", "objc_autoreleasePoolPop", "memcpy",
             "AudioQueueNewOutput", "AudioQueueAllocateBuffer", "AudioQueueEnqueueBuffer", "AudioQueueStart",
             "AudioQueueStop", "AudioQueueGetCurrentTime", "bloodstream_audio_done",
+            // What a web page may call, from src/web.blood.
+            "bs_*",
         ]
         macos: Link { frameworks: ["AppKit", "QuartzCore", "Metal", "AudioToolbox"] }
     }

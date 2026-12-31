@@ -1,0 +1,128 @@
+/// What the body remembers in a run, what makes it forget, and invaders that belong together.
+namespace bloodstream.game
+
+fn taught(cards: [u64]) -> Game {
+    let g = Game.crowd(0, 3u32, 10)
+    g.lives = 60
+    g.energy = 500.0
+    assert g.place(0, 226.0, 230.0)
+    for c in cards { g.offer = [c]; assert g.learn(0) }
+    g
+}
+fn foe(kind: u64) -> Foe { Foe { id: 1u32, kind, e: 0, s: 0.0, o: 0.0, lean: 0.0, x: 600.0, y: 300.0, vx: 1.0, vy: 0.0, hp: 1.0, max: 1.0, size: 10.0, pick: 0.5 } }
+
+test "measles that gets through wipes out the card learnt last, and nothing else does" {
+    let g = taught([bloodstream.cast.REACH, bloodstream.cast.LEAN, bloodstream.cast.REACH])
+    let far = g.guards[0].stat.range
+    for kind in 0..bloodstream.cast.FOES { if kind != bloodstream.cast.MEASLES { g.wound(1, foe(kind)) } }
+    assert g.forgot == 99 && g.learnt == [bloodstream.cast.REACH, bloodstream.cast.LEAN, bloodstream.cast.REACH]
+    g.wound(12, foe(bloodstream.cast.MEASLES))
+    assert g.forgot == bloodstream.cast.REACH && g.forgot_age == 0.0
+    assert g.learnt == [bloodstream.cast.REACH, bloodstream.cast.LEAN] && g.known[bloodstream.cast.REACH] == 1
+    // What the card did is gone too.
+    assert g.guards[0].stat.range < far
+    g.wound(1, foe(bloodstream.cast.MEASLES))
+    assert g.forgot == bloodstream.cast.LEAN && g.known[bloodstream.cast.LEAN] == 0
+    g.wound(1, foe(bloodstream.cast.MEASLES))
+    assert g.learnt.is_empty()
+    // With nothing left to forget it only bites.
+    g.wound(1, foe(bloodstream.cast.MEASLES))
+    assert g.learnt.is_empty() && g.lives > 0
+}
+
+test "lives and energy that a card gave are not taken back" {
+    let g = taught([bloodstream.cast.ELDERS, bloodstream.cast.BLOOD, bloodstream.cast.SUGAR])
+    let had = g.energy
+    let lives = g.lives
+    g.wound(1, foe(bloodstream.cast.MEASLES))
+    assert g.forgot == bloodstream.cast.ELDERS && g.energy == had && g.lives == lives - 1
+    assert g.known[bloodstream.cast.BLOOD] == 1 && g.known[bloodstream.cast.SUGAR] == 1
+}
+
+test "cards are kept in the order they came, also through closing the game" {
+    let g = taught([bloodstream.cast.IRON, bloodstream.cast.REACH, bloodstream.cast.IRON, bloodstream.cast.BLOOD])
+    g.wave = 8
+    let all = g.numbers()
+    let .Some(b) = Game.from_numbers(all, 10) else { assert false; return }
+    assert b.learnt == g.learnt && b.known == g.known && b.forgot == 99
+    // One that claims to have learnt more than it knows is not believed.
+    let odd = all.clone()
+    odd[odd.len() - 1] = bloodstream.cast.STORM.to_i64()
+    assert Game.from_numbers(odd, 10) is .None
+}
+
+test "energy instead of a card is not offered beside a card that gives more of it" {
+    let g = Game.crowd(0, 3u32, 10)
+    let had = g.energy
+    g.offer = [bloodstream.cast.REACH, bloodstream.cast.SUGAR, bloodstream.cast.LEAN]
+    assert !g.may_leave() && !g.leave_cards() && g.energy == had && g.offer.len() == 3
+    g.offer = [bloodstream.cast.REACH, bloodstream.cast.IRON, bloodstream.cast.LEAN]
+    assert g.may_leave() && g.leave_cards() && g.energy > had && g.offer.is_empty()
+    assert !g.leave_cards()
+    // And that other card really does give more, in every wave.
+    for w in 0..60u64 { g.wave = w; assert g.windfall() > g.leave_price() }
+}
+
+test "a fungus comes in whole threads, each through one way in" {
+    let threads: u64 = 0
+    for map in 0..3u64 { for seed in 1..=12u32 { for wave in [2u64, 9, 11, 13, 14, 16, 18, 22, 37] {
+        let g = Game.crowd(map, seed, 5)
+        let many: u64 = 0
+        for q in g.plan.wave(wave + 1) { if q.kind == bloodstream.cast.FUNGUS { many += q.count } }
+        if many == 0 { continue }
+        g.wave = wave
+        g.endless = wave >= bloodstream.cast.WAVES
+        g.state = REST
+        assert g.next_wave()
+        let seen: u64 = 0
+        for i in 0..g.due.len() {
+            let d = g.due[i]
+            if d.kind != bloodstream.cast.FUNGUS { assert d.link == 0; continue }
+            seen += 1
+            assert d.link < bloodstream.cast.LINKS
+            if d.link == 0 { threads += 1; continue }
+            // Right behind the one before it, in the same vessel.
+            let ahead = g.due[i - 1]
+            assert ahead.kind == d.kind && ahead.group == d.group && ahead.link + 1 == d.link && ahead.door == d.door
+            assert d.at - ahead.at > 0.0 && d.at - ahead.at <= 0.8
+        }
+        assert seen == many
+    } } }
+    assert threads > 30
+}
+
+test "a tumour sheds cells of its own kind" {
+    let g = Game.crowd(0, 3u32, 10)
+    g.wave = 20
+    g.state = FIGHT
+    g.lives = 999
+    g.spawn(bloodstream.cast.TUMOUR, 0, 60.0, 0.0, 0, 0u32, 0)
+    let shed: u64 = 0
+    for _ in 0..60 * 14u64 {
+        g.step(1.0 / 60.0)
+        g.pings.clear()
+        for f in g.foes { assert f.kind == bloodstream.cast.TUMOUR || f.kind == bloodstream.cast.LOOSE }
+        shed = std.num.max(shed, g.foes.len())
+    }
+    assert shed >= 5
+}
+
+test "the best cell of a wave is named with its true share of the damage" {
+    let g = Game.crowd(0, 3u32, 10)
+    g.energy = 9000.0
+    let bot = bloodstream.bot.Bot.new(g, bloodstream.bot.CLEVER)
+    let waves: u64 = 0
+    for _ in 0..60 * 200u64 {
+        bot.play(mut g)
+        g.step(1.0 / 60.0)
+        g.pings.clear()
+        if g.tally.age < 0.02 && g.tally.wave > waves {
+            waves = g.tally.wave
+            assert g.tally.share > 0.0 && g.tally.share <= 1.0
+            let some = false
+            for t in g.guards { if t.id == g.tally.best { some = true } }
+            assert some
+        }
+    }
+    assert waves >= 4
+}
