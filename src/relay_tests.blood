@@ -1,6 +1,9 @@
 /// The picture of several hands together is the very same as that of one.
 namespace bloodstream.ink
 
+/// Whatever is left in a strip from before.
+fn Strip.spoil(mut s: Strip) { for v in mut s.px { v = 99.0 }; for v in mut s.soft { v = 99.0 }; for v in mut s.eighth { v = 99.0 } }
+
 fn hands(mut k: Canvas, cuts: [u64], which: u64) -> u64 needs { std.tasks.Tasks } {
     // Each hand has painted only its own share of the strips of the map, and got the rest.
     let head = Canvas.head(k.w, k.h)
@@ -20,37 +23,40 @@ fn hands(mut k: Canvas, cuts: [u64], which: u64) -> u64 needs { std.tasks.Tasks 
     let m = bloodstream.map.Map.new(which)
     let one = Canvas.new(k.w, k.h)
     let site = m.site()
-    for s in 0..k.h / k.strip { site.strip(mut one, s) }
+    for s in 0..k.h / ROWS { site.strip(mut one, s) }
     assert one.base == k.base
     assert one.lean == k.lean
     m.ready(site, mut one)
     for i in 0..one.arts.len() { one.arts[i] = k.arts[i].clone() }
-    let painted: Vec<Vec<f32>> = []
+    let painted: Vec<Vec<Strip>> = []
     let orders: Vec<Order> = []
     for i in 0..cuts.len() - 1 {
         let o = head.order(cuts[i], cuts[i + 1], mut shapes, mut parts)
         orders.push(o)
         // What another hand left behind must not matter.
-        for j in 0..one.px.len() { one.px[j] = 99.0 }
-        for j in 0..one.quarter.len() { one.quarter[j] = 99.0 }
+        for s in mut one.strips { s.spoil() }
         one.paint_order(o, shapes[0..o.shapes.to_u64()], parts[0..o.parts.to_u64()])
         let n = one.shine(cuts[i], cuts[i + 1], mut send)
         head.gather(cuts[i], cuts[i + 1], send[0..n])
-        painted.push(one.px.clone())
+        let mine: Vec<Strip> = []
+        for s in one.strips { mine.push(Strip { px: s.px.clone(), sway: [], seen: [], wall: [], quarter: [], soft: s.soft.clone(), eighth: [], pull: [], next: [], sums: [], mine: [], near: [] }) }
+        painted.push(mine)
     }
     head.spread()
     for i in 0..cuts.len() - 1 {
         let o = orders[i]
-        for j in 0..one.haze.len() { one.haze[j] = 99.0; one.tall[j] = 99.0; one.quarter[j] = 99.0 }
+        for s in mut one.strips { s.spoil() }
         for j in 0..one.far.len() { one.far[j] = 99.0 }
-        one.px = painted[i].clone()
-        // The hand still knows its own part of the glow.
+        // Of its picture it has what it painted, and of the glow only its own part.
+        for s in o.from.to_u64()..o.to.to_u64() { one.strips[s].px = painted[i][s].px.clone() }
+        for s in cuts[i]..cuts[i + 1] { one.strips[s].soft = painted[i][s].soft.clone() }
         one.ripples = head.ripples.clone()
         one.calm = head.calm.clone()
-        for s in cuts[i]..cuts[i + 1] { shrink(one.px, one.w, 4, 0.42, s, one.qw, mut one.quarter[s * one.qw * 18..(s + 1) * one.qw * 18]) }
         let n = head.light_for(cuts[i], cuts[i + 1], mut send)
-        one.finish_order(cuts[i], cuts[i + 1], send[0..n])
-        for j in cuts[i] * k.strip * k.w..cuts[i + 1] * k.strip * k.w { if one.out[j] != whole[j] { wrong += 1 } }
+        let from = cuts[i] * ROWS * k.w
+        let pixels = Vec.filled<u32>((cuts[i + 1] - cuts[i]) * ROWS * k.w, 0u32)
+        one.finish_order(cuts[i], cuts[i + 1], send[0..n], mut pixels)
+        for j in 0..pixels.len() { if pixels[j] != whole[from + j] { wrong += 1 } }
     }
     wrong
 }

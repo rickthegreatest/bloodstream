@@ -643,10 +643,7 @@ fn nodes(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game, t: f32) {
 fn worms(mut k: bloodstream.ink.Canvas, g: bloodstream.game.Game) {
     let done: Vec<u32> = []
     for f in g.foes {
-        if f.kind != bloodstream.cast.FUNGUS { continue }
-        let seen = false
-        for d in done { if d == f.group { seen = true } }
-        if seen { continue }
+        if f.kind != bloodstream.cast.FUNGUS || done.contains(f.group) { continue }
         done.push(f.group)
         let chain: Vec<Option<u64>> = []
         for _ in 0..bloodstream.cast.LINKS { chain.push(.None) }

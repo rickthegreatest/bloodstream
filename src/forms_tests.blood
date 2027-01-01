@@ -25,14 +25,14 @@ test "every one of the sixty can be drawn in every state, and stays around its p
     assert strays == ""
 }
 
-/// Where a cell covers the picture, seen small as in the game, and how bright it is there.
+/// Where a cell lights up the picture, seen small as in the game: in red, in green and in blue.
 fn seen(mut k: bloodstream.ink.Canvas, n: u64) -> Vec<bool> needs { std.tasks.Tasks } {
     k.begin(bloodstream.ink.Mood { bloom: 0.0, exposure: 1.0, vignette: 0.0 }, 0.0, 0.0)
     k.panel(-20.0, -20.0, 1320.0, 760.0, 0.0, bloodstream.ink.rgb(0.0, 0.0, 0.0), bloodstream.ink.rgb(0.0, 0.0, 0.0), 1.0, 0.0)
     draw(mut k, bloodstream.cast.FUSED + n / 4, 1 + n % 4, 640.0, 360.0, 210.0, 0.4, 0.0, 0.0, false, 3.3, 0.0, 1.0, [])
     k.render()
     let out: Vec<bool> = []
-    for i in 0..k.w * k.h { out.push(k.px[i * 3] + k.px[i * 3 + 1] + k.px[i * 3 + 2] > 0.30) }
+    for y in 0..k.h { for v in k.row(y) { out.push(v > 0.10) } }
     out
 }
 test "no two of the sixty have the same outline" {

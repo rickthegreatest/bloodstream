@@ -17,9 +17,7 @@ fn bench_of(kinds: [u64]) -> Game { let g = lab(kinds); g.plan.lymph.clear(); g.
 fn near(a: f32, b: f32) -> bool { (a - b).abs() <= (b.abs() * 0.0005).max(0.002) }
 /// Runs until just after the next sixteenth note that `n` divides.
 fn until(mut g: Game, n: u64) { let k = g.sixteenth; while g.sixteenth == k || g.sixteenth % n != 0 { g.step(1.0 / 60.0); g.pings.clear() } }
-fn count(g: Game, kind: u64) -> u64 { let n: u64 = 0; for f in g.foes { if f.kind == kind { n += 1 } }; n }
-/// The first invader of this kind; there must be one.
-fn who(g: Game, kind: u64) -> u64 { for i in 0..g.foes.len() { if g.foes[i].kind == kind { return i } }; assert false; 0 }
+fn count(g: Game, kind: u64) -> u64 { g.foes.count({ f => f.kind == kind }) }
 /// Lets one invader die on the spot and clears everything away.
 fn slay(mut g: Game, i: u64) { g.foes[i].hp = 0.0; g.sweep(0.0); g.coins.clear() }
 /// What one blow of 100 by cell `from` (0: nobody) takes from a fresh invader that has `f` done to it.
@@ -29,8 +27,7 @@ fn blow(mut g: Game, kind: u64, s: bloodstream.cast.Stat, from: u32, mark: f32, 
     g.foes[i].slow = slow
     let _ = g.hit(i, 100.0, s, from)
     let lost = 1.0e6 - g.foes[i].hp
-    let last = g.foes.len() - 1
-    g.foes.truncate(last)
+    let _ = g.foes.try_pop()
     lost
 }
 /// The vessel that leads out to the heart, and its length.

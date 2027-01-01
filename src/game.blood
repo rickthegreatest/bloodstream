@@ -173,6 +173,8 @@ pub fn Game.full(g: Game) -> i32 { (if g.plan.strain >= 4 { 12i32 } else { LIVES
 /// Points count for more in a fever, and against a harder strain.
 fn Game.points(mut g: Game, n: f32) { g.score += (n * (1.0 + 0.5 * g.warm) * (1.0 + 0.25 * (g.plan.strain - 1).to_f32())).round().max(0.0).to_u64() }
 
+/// Takes item `i` out of a list whose order does not matter: the last one moves into its place.
+pub fn pluck<T>(mut v: Vec<T>, i: u64) { v.swap(i, v.len() - 1); v.truncate(v.len() - 1) }
 fn gap(ax: f32, ay: f32, bx: f32, by: f32) -> f32 { ((ax - bx) * (ax - bx) + (ay - by) * (ay - by)).sqrt() }
 fn Game.ping(mut g: Game, kind: u32, x: f32, tone: u64, power: f32, at: f32) { if g.pings.len() < 64 { g.pings.push(Ping { kind, x, tone, power, at }) } }
 
@@ -229,8 +231,7 @@ pub fn Game.place(mut g: Game, kind: u64, x: f32, y: f32) -> bool {
 
 /// The swollen lymph node close enough to help a cell at this spot.
 pub fn Game.lymph_at(g: Game, x: f32, y: f32) -> Option<u64> {
-    for i in 0..g.plan.lymph.len() { if gap(x, y, g.plan.lymph[i].x, g.plan.lymph[i].y) <= bloodstream.cast.LYMPH { return .Some(i) } }
-    .None
+    g.plan.lymph.find_index({ n => gap(x, y, n.x, n.y) <= bloodstream.cast.LYMPH })
 }
 
 /// Works out what every cell can do now: its own level, immune memory, and all that stands near it.
@@ -257,8 +258,7 @@ pub fn Game.retune(mut g: Game) {
             aid = aid.max(h.stat.aid)
         }
         for f in 0..3u64 { if q.fam.0 == f || q.fam.1 == f { aid += 0.25 * g.known[bloodstream.cast.ANGER + f].to_f32() } }
-        t.near = 0
-        for j in 0..g.guards.len() { if j != i && gap(t.x, t.y, g.guards[j].x, g.guards[j].y) <= bloodstream.cast.FUSE_REACH { t.near += 1 } }
+        t.near = g.guards.count({ o => o.id != t.id && gap(t.x, t.y, o.x, o.y) <= bloodstream.cast.FUSE_REACH })
         if t.near == 0 { aid += 0.40 * g.known[bloodstream.cast.LONE].to_f32() }
         aid += 0.08 * (t.near * g.known[bloodstream.cast.CLOSE]).to_f32()
         if t.kind >= bloodstream.cast.FUSED { aid += 0.30 * g.known[bloodstream.cast.MASTERS].to_f32() }
@@ -303,9 +303,7 @@ fn Game.knit(mut g: Game) {
     for i in 0..g.guards.len() {
         let t = g.guards[i]
         if t.stat.form != bloodstream.cast.WEB { continue }
-        let has = false
-        for n in g.nets { if n.id == t.id { has = true; break } }
-        if !has { g.throw_net(t) }
+        if !g.nets.any({ n => n.id == t.id }) { g.throw_net(t) }
     }
 }
 
@@ -324,9 +322,7 @@ fn Game.throw_net(mut g: Game, t: Guard) {
                 let a = Anchor { x: n.x + n.nx * n.r * side, y: n.y + n.ny * n.r * side, nx: -n.nx * side, ny: -n.ny * side, r: n.r }
                 // A side that opens into another vessel is not a wall.
                 if gap(a.x, a.y, t.x, t.y) > reach * 1.25 || g.map.wall(a.x - a.nx * 3.0, a.y - a.ny * 3.0) < 0.5 { continue }
-                let twin = false
-                for o in all { if gap(o.x, o.y, a.x, a.y) < 7.0 { twin = true; break } }
-                if !twin { all.push(a) }
+                if !all.any({ o => gap(o.x, o.y, a.x, a.y) < 7.0 }) { all.push(a) }
             }
         }
     }
@@ -349,15 +345,11 @@ fn Game.throw_net(mut g: Game, t: Guard) {
             // A little disorder keeps it a net and not a ladder.
             let score = d + ((t.id * 37u32 + i.to_u32() * 101u32 + j.to_u32() * 59u32) % 29u32).to_f32()
             if score >= least { continue }
-            let open = true
-            for q in [0.25f32, 0.5, 0.75] { if g.map.wall(a.x + (b.x - a.x) * q, a.y + (b.y - a.y) * q) > -2.0 { open = false } }
-            if open { least = score; best = .Some(j) }
+            if [0.25f32, 0.5, 0.75].all({ q => g.map.wall(a.x + (b.x - a.x) * q, a.y + (b.y - a.y) * q) <= -2.0 }) { least = score; best = .Some(j) }
         } } }
         let .Some(j) = best else { continue }
         let pair = (std.num.min(i, j), std.num.max(i, j))
-        let twice = false
-        for p in done { if p == pair { twice = true; break } }
-        if twice { continue }
+        if done.contains(pair) { continue }
         done.push(pair)
         let b = all[j]
         g.nets.push(Strand { id: t.id, reach, x0: a.x, y0: a.y, x1: b.x, y1: b.y })
@@ -365,8 +357,7 @@ fn Game.throw_net(mut g: Game, t: Guard) {
 }
 
 pub fn Game.guard_at(g: Game, x: f32, y: f32) -> Option<u64> {
-    for i in 0..g.guards.len() { if gap(x, y, g.guards[i].x, g.guards[i].y) < ROOM + 4.0 { return .Some(i) } }
-    .None
+    g.guards.find_index({ t => gap(x, y, t.x, t.y) < ROOM + 4.0 })
 }
 
 /// Grows cell `i` one level. The last level asks for a path, 1 or 2. A fused cell ripens instead, as
@@ -434,11 +425,9 @@ pub fn Game.ready(g: Game) -> Vec<(u64, u64)> {
 
 /// Melts cell `j` into cell `i`: one new cell with the powers of both, and a free spot.
 pub fn Game.fuse(mut g: Game, i: u64, j: u64) -> bool {
-    let fits = false
-    for m in g.mates(i) { if m == j { fits = true } }
     let cost = g.fuse_price()
     let t = g.guards[i]
-    if !fits || g.energy < cost { g.ping(P_NO, t.x, 0, 1.0, 0.0); return false }
+    if !g.mates(i).contains(j) || g.energy < cost { g.ping(P_NO, t.x, 0, 1.0, 0.0); return false }
     let o = g.guards[j]
     g.energy -= cost
     // What both had learned lives on: the same pair makes four different cells.
@@ -459,7 +448,7 @@ pub fn Game.fuse(mut g: Game, i: u64, j: u64) -> bool {
     let form = bloodstream.cast.stat(t.kind, 4, 0).form
     t.rule = if form == bloodstream.cast.LANCE || form == bloodstream.cast.SNIPE { 2 } else { 0 }
     g.guards[i] = t
-    g.drop_guard(j)
+    let _ = g.guards.try_remove(j)
     g.retune()
     g.marks.fused += 1
     g.flash = 0.35
@@ -471,12 +460,6 @@ pub fn Game.fuse(mut g: Game, i: u64, j: u64) -> bool {
     true
 }
 
-fn Game.drop_guard(mut g: Game, i: u64) {
-    let last = g.guards.len() - 1
-    for k in i..last { g.guards[k] = g.guards[k + 1] }
-    g.guards.truncate(last)
-}
-
 /// A cell bought since the last wave can be taken back for free; later it returns three quarters.
 pub fn Game.refund(g: Game, i: u64) -> f32 { if g.guards[i].fresh { g.guards[i].spent } else { (g.guards[i].spent * 0.75).floor() } }
 pub fn Game.sell(mut g: Game, i: u64) {
@@ -484,7 +467,7 @@ pub fn Game.sell(mut g: Game, i: u64) {
     g.energy += g.refund(i)
     // What is taken away no longer pays for a clone; a clone taken back comes again.
     if t.spent > 0.0 { g.owed += 1 } else if t.fresh { g.owed = 0 }
-    g.drop_guard(i)
+    let _ = g.guards.try_remove(i)
     g.retune()
     g.burst(t.x, t.y, 18, 120.0, bloodstream.ink.rgb(0.8, 0.9, 1.0), 2.4)
     g.ping(P_SELL, t.x, 0, 1.0, 0.0)
@@ -544,9 +527,9 @@ fn Game.deal(mut g: Game) {
     g.offer.clear()
     let boss = g.wave % 10 == 0
     let has = Vec.filled<bool>(bloodstream.cast.KINDS, false)
-    let burst = false
-    let poison = false
-    for t in g.guards { has[t.kind] = true; if t.stat.form == bloodstream.cast.BURST { burst = true }; if t.stat.venom > 0.0 { poison = true } }
+    for t in g.guards { has[t.kind] = true }
+    let burst = g.guards.any({ t => t.stat.form == bloodstream.cast.BURST })
+    let poison = g.guards.any({ t => t.stat.venom > 0.0 })
     let odds = Vec.filled<f32>(bloodstream.cast.CARDS, 0.0)
     for c in 0..bloodstream.cast.CARDS {
         if !g.open[c] || g.known[c] >= bloodstream.cast.most(c) { continue }
@@ -621,8 +604,7 @@ fn Game.forget(mut g: Game) {
         let c = g.learnt[i]
         if c == bloodstream.cast.BLOOD || c == bloodstream.cast.SUGAR || g.known[c] == 0 { continue }
         g.known[c] -= 1
-        for n in i + 1..g.learnt.len() { g.learnt[n - 1] = g.learnt[n] }
-        g.learnt.truncate(g.learnt.len() - 1)
+        let _ = g.learnt.try_remove(i)
         g.forgot = c
         g.forgot_age = 0.0
         g.retune()
@@ -782,8 +764,7 @@ fn Game.settle(g: Game, mut f: Foe, dt: f32) {
 }
 
 fn Game.find(g: Game, id: u32) -> Option<u64> {
-    for i in 0..g.foes.len() { if g.foes[i].id == id { return .Some(i) } }
-    .None
+    g.foes.find_index({ f => f.id == id })
 }
 
 /// Colour of an invader's insides.
@@ -841,7 +822,7 @@ fn Game.hit(mut g: Game, i: u64, hurt: f32, s: bloodstream.cast.Stat, from: u32)
         return false
     }
     let who = g.guard_by(from)
-    let more = 1.0 + 0.25 * g.known[b.class].to_f32()
+    let more = 1.0 + 0.25 * g.known[bloodstream.cast.KNOWS + b.class].to_f32()
     if f.mark > 0.0 && g.known[bloodstream.cast.OPSONIN] > 0 && (s.fam.0 == 0 || s.fam.1 == 0) { more += 0.5 }
     if f.slow < 0.93 { more += 0.25 * g.known[bloodstream.cast.STUCK].to_f32() }
     if g.known[bloodstream.cast.HEAT] > 0 { more += 0.10 * g.warm }
@@ -925,9 +906,7 @@ fn Game.sweep(mut g: Game, at: f32) {
             continue
         }
         g.die(f, at)
-        let last = g.foes.len() - 1
-        g.foes[i] = g.foes[last]
-        g.foes.truncate(last)
+        pluck(mut g.foes, i)
     }
 }
 
@@ -1013,9 +992,7 @@ fn Game.target(g: Game, x: f32, y: f32, s: bloodstream.cast.Stat, rule: u64, tak
         if f.hp <= 0.0 || f.held { continue }
         let far = gap(x, y, f.x, f.y)
         if far > s.range + f.size * 0.5 { continue }
-        let skip = false
-        for t in taken { if t == f.id { skip = true } }
-        if skip { continue }
+        if taken.any({ t => t == f.id }) { continue }
         let score = match rule {
             0 => f.left
             1 => -f.left
@@ -1095,9 +1072,7 @@ fn Game.act(mut g: Game, i: u64, at: f32) -> bool {
             if k.every > 1 || g.sixteenth % 2 == 0 { g.ping(P_ANTI, t.x, t.lag, 1.0, at) }
         }
         bloodstream.cast.BURST => {
-            let any = false
-            for f in g.foes { if !f.held && f.hp > 0.0 && gap(t.x, t.y, f.x, f.y) < k.range { any = true } }
-            if !any { return false }
+            if !g.foes.any({ f => !f.held && f.hp > 0.0 && gap(t.x, t.y, f.x, f.y) < k.range }) { return false }
             g.blast(t.x, t.y, k.range, k.hurt, k, t.id, 0u32)
             let big = k.range / 110.0
             g.shocks.push(Shock { x: t.x, y: t.y, r: 14.0, speed: k.range * 3.0, life: 0.32, max: 0.32, ink: bloodstream.stage.coat(t.kind).1, push: 6.0 * big })
@@ -1297,9 +1272,7 @@ pub fn Game.step(mut g: Game, real: f32) {
             let had = g.foes.len()
             g.spawn(d.kind, g.map.entries[d.door % g.map.entries.len()], 4.0, o, 0, d.group, d.link)
             if g.foes.len() > had { g.foes[had].slime = if d.slime { 4u32 } else { 0u32 }; g.foes[had].medic = d.medic; g.foes[had].dormant = d.dormant; if d.giant { g.grow(had) } }
-            let last = g.due.len() - 1
-            g.due[i] = g.due[last]
-            g.due.truncate(last)
+            pluck(mut g.due, i)
         }
     }
 
@@ -1382,9 +1355,7 @@ fn Game.move_foes(mut g: Game, dt: f32, beats: f32) {
             let to = bloodstream.flow.onward(g.map, g.share, f.e, f.pick)
             if to < 0 {
                 if b.bite > 0 { g.wound(if f.giant { b.bite * 3 } else { b.bite }, f) } else { g.coins.push(Coin { x: f.x.clamp(60.0, 1220.0), y: f.y, amount: -1.0, life: 1.6 }) }
-                let last = g.foes.len() - 1
-                g.foes[i] = g.foes[last]
-                g.foes.truncate(last)
+                pluck(mut g.foes, i)
                 continue
             }
             f.s -= g.map.edges[f.e].len
@@ -1399,9 +1370,7 @@ fn Game.move_foes(mut g: Game, dt: f32, beats: f32) {
             f.timer += beats
             if f.timer > 14.0 {
                 g.splat(f.x, f.y, 6, 60.0, gore(f.kind), 2.0)
-                let last = g.foes.len() - 1
-                g.foes[i] = g.foes[last]
-                g.foes.truncate(last)
+                pluck(mut g.foes, i)
                 continue
             }
         }
@@ -1424,10 +1393,7 @@ fn Game.move_foes(mut g: Game, dt: f32, beats: f32) {
         if f.kind == bloodstream.cast.SICK {
             f.timer += beats
             if f.timer > FUSE {
-                g.foes[i].hp = 0.0
-                let last = g.foes.len() - 1
-                g.foes[i] = g.foes[last]
-                g.foes.truncate(last)
+                pluck(mut g.foes, i)
                 g.splat(f.x, f.y, 16, 190.0, bloodstream.ink.rgb(0.9, 0.08, 0.06), 3.4)
                 g.shocks.push(Shock { x: f.x, y: f.y, r: 16.0, speed: 95.0, life: 0.35, max: 0.35, ink: gore(bloodstream.cast.SICK), push: 5.0 })
                 for k in 0..3u64 { g.shed(bloodstream.cast.VIRUS, f, k.to_f32() * 5.0, k.to_f32() * 0.8 - 0.8, f.gen) }
@@ -1490,8 +1456,7 @@ fn Game.wound(mut g: Game, blow: i32, f: Foe) {
 }
 
 pub fn Game.guard_by(g: Game, id: u32) -> Option<u64> {
-    for i in 0..g.guards.len() { if g.guards[i].id == id { return .Some(i) } }
-    .None
+    g.guards.find_index({ t => t.id == id })
 }
 
 fn Game.move_grabs(mut g: Game, dt: f32) {
@@ -1531,9 +1496,7 @@ fn Game.move_grabs(mut g: Game, dt: f32) {
         } else { done = true }
         if done {
             if prey is .Some(j) { g.foes[j].held = false }
-            let last = g.grabs.len() - 1
-            g.grabs[i] = g.grabs[last]
-            g.grabs.truncate(last)
+            pluck(mut g.grabs, i)
         } else { g.grabs[i] = q; i += 1 }
     }
 }
@@ -1586,9 +1549,7 @@ fn Game.move_shots(mut g: Game, dt: f32) {
             }
         }
         if done {
-            let last = g.shots.len() - 1
-            g.shots[i] = g.shots[last]
-            g.shots.truncate(last)
+            pluck(mut g.shots, i)
         } else { g.shots[i] = q; i += 1 }
     }
 }
@@ -1604,7 +1565,7 @@ fn Game.fade(mut g: Game, dt: f32) {
         p.vx *= drag
         p.vy *= drag
         g.sparks[i] = p
-        if p.life <= 0.0 { let last = g.sparks.len() - 1; g.sparks[i] = g.sparks[last]; g.sparks.truncate(last) } else { i += 1 }
+        if p.life <= 0.0 { pluck(mut g.sparks, i) } else { i += 1 }
     }
     i = 0
     while i < g.shocks.len() {
@@ -1612,24 +1573,24 @@ fn Game.fade(mut g: Game, dt: f32) {
         p.life -= dt
         p.r += p.speed * dt * (0.35 + 0.65 * p.life / p.max).max(0.0)
         g.shocks[i] = p
-        if p.life <= 0.0 { let last = g.shocks.len() - 1; g.shocks[i] = g.shocks[last]; g.shocks.truncate(last) } else { i += 1 }
+        if p.life <= 0.0 { pluck(mut g.shocks, i) } else { i += 1 }
     }
     i = 0
     while i < g.bolts.len() {
         g.bolts[i].life -= dt
-        if g.bolts[i].life <= 0.0 { let last = g.bolts.len() - 1; g.bolts[i] = g.bolts[last]; g.bolts.truncate(last) } else { i += 1 }
+        if g.bolts[i].life <= 0.0 { pluck(mut g.bolts, i) } else { i += 1 }
     }
     i = 0
     while i < g.coins.len() {
         g.coins[i].life -= dt
         g.coins[i].y -= dt * 26.0
-        if g.coins[i].life <= 0.0 { let last = g.coins.len() - 1; g.coins[i] = g.coins[last]; g.coins.truncate(last) } else { i += 1 }
+        if g.coins[i].life <= 0.0 { pluck(mut g.coins, i) } else { i += 1 }
     }
     g.paid = (g.paid - dt * 3.0).max(0.0)
     i = 0
     while i < g.motes.len() {
         g.motes[i].t += dt * 1.5
-        if g.motes[i].t >= 1.0 { g.paid = 1.0; let last = g.motes.len() - 1; g.motes[i] = g.motes[last]; g.motes.truncate(last) } else { i += 1 }
+        if g.motes[i].t >= 1.0 { g.paid = 1.0; pluck(mut g.motes, i) } else { i += 1 }
     }
 }
 

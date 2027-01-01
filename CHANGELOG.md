@@ -1,5 +1,19 @@
 # Changes
 
+## 1.1.1 (1 January 2027)
+
+The same game, lighter on your computer and safer with what you have reached.
+
+- **Less work for every picture.** It takes about a third less time in a browser and a quarter less on a
+  Mac, and not a single pixel looks different. A browser on a slower computer may pick a sharper picture now.
+- **Safe from a power cut.** If a Mac lost its power right after the game had saved, all you had reached
+  could be gone. Now the last save is there, or the one before it. Saving has a thread of its own, so the
+  game never waits for the disk.
+- **Kept fair.** The difficulty is the same, but now the tests guard it, with robots that play whole runs: a
+  thoughtful one has to win on every level and a careless one only now and then, one sort of cell may not be
+  enough at the heart, and none of the sixty fused cells may be a dud.
+- Made with Blood 0.0.30.
+
 ## 1.1.0 (31 December 2026)
 
 Every run is another one now, there is always a reason to start the next, and it plays in a browser too.

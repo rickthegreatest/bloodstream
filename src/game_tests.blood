@@ -65,15 +65,17 @@ test "blood runs to the heart in every vessel, and veins there only ever join" {
 }
 
 test "no blood cell is ever pushed out of its vein" {
-    for m in 0..3u64 {
+    for m in 0..bloodstream.map.MAPS {
         let g = Game.new(m, 9)
+        let looked: u64 = 0
         // Blows all along the veins, harder than any fight.
         for i in 0..240u64 {
             let n = g.map.nodes[(i * 37) % g.map.nodes.len()]
             g.flow.shove(n.x, n.y, 60.0, 900.0)
             g.step(1.0 / 60.0)
-            if i % 12 == 0 { for k in 0..g.flow.reds.len() / 8 { let r = g.flow.reds[k * 8 + i % 8]; if r.x > 0.0 && r.x < 1280.0 { assert g.map.wall(r.x, r.y) < 0.5 } } }
+            if i % 12 == 0 { for k in 0..g.flow.reds.len() / 8 { let r = g.flow.reds[k * 8 + i % 8]; if r.x > 0.0 && r.x < 1280.0 { assert g.map.wall(r.x, r.y) < 0.5; looked += 1 } } }
         }
+        std.test.assert_msg(looked > 1000, "only $looked blood cells were in the picture")
     }
 }
 

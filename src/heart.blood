@@ -796,8 +796,11 @@ pub fn bend(p: Pose, x: f32, y: f32) -> (f32, f32) {
 }
 
 /// The bend around one heart, worked out beforehand for every eighth pixel of the picture. Each
-/// movement drags every spot in a fixed direction, so a pose is just a sum of five of them.
+/// movement drags every spot in a fixed direction, so a pose is just a sum of five of them. Kept as
+/// planes, one value for every column: sideways and down for each movement, and then how much of
+/// it the body around the heart feels.
 pub struct Drag { left: u64, top: u64, wide: u64, tall: u64, v: Vec<f32> }
+const SHEETS: u64 = 11
 pub fn Drag.none() -> Drag { Drag { left: 0, top: 0, wide: 0, tall: 0, v: [] } }
 
 /// `x`, `y` and `s` are the place and the size of the heart in pixels.
@@ -806,36 +809,54 @@ pub fn Drag.new(x: f32, y: f32, s: f32, w: u64, h: u64) -> Drag {
     let right = std.num.min(((x + RIGHT * s) / 8.0 + 4.0).max(0.0).to_u64(), w / 8 + 2)
     let top = ((y - TOP * s) / 4.0 - 1.0).max(0.0).to_u64()
     let bottom = std.num.min(((y + BOTTOM * s) / 4.0 + 3.0).max(0.0).to_u64(), h / 4 + 2)
-    let d = Drag { left, top, wide: right - left, tall: bottom - top, v: [] }
+    // A whole number of eights wide; the columns too many stay still.
+    let wide = (right - left + 7) / 8 * 8
+    let d = Drag { left, top, wide, tall: bottom - top, v: Vec.filled<f32>(wide * (bottom - top) * SHEETS, 0.0) }
     let moves = [Pose { pull: 1.0 }, Pose { squeeze: 1.0 }, Pose { wring: 1.0 }, Pose { atria: 1.0 }, Pose { swell: 1.0 }]
     for j in top..bottom {
         for i in left..right {
+            let at = (j - top) * SHEETS * wide + i - left
             let u = (i.to_f32() * 8.0 - x) / s
             let v = (j.to_f32() * 4.0 - y) / s
-            for p in moves { let (a, b) = bend(p, u, v); d.v.push((u - a) * s); d.v.push((v - b) * s) }
-            // How much of it the body around the heart feels.
-            d.v.push(1.0 - smooth(0.80, 1.04, std.f32.hypot(u, v + 0.04)))
-            d.v.push(0.0)
+            for n in 0..5u64 {
+                let (a, b) = bend(moves[n], u, v)
+                d.v[at + n * 2 * wide] = (u - a) * s
+                d.v[at + (n * 2 + 1) * wide] = (v - b) * s
+            }
+            d.v[at + 10 * wide] = 1.0 - smooth(0.80, 1.04, std.f32.hypot(u, v + 0.04))
         }
     }
     d
 }
 
-/// How far a pose drags the pixel column `x` (in eights) at row `y`, and how much of that the body
-/// around the heart follows. Nothing outside the reach of the heart.
-@inline pub fn Drag.at(d: Drag, p: Pose, i: u64, y: f32) -> (f32, f32, f32) {
+/// How far a pose drags each pixel column (in eights) of the row at `y`: for all columns sideways,
+/// then for all of them down, then how much of it the body around the heart follows. Nothing
+/// outside the reach of the heart.
+pub fn Drag.row(d: Drag, p: Pose, y: f32, mut to: [f32]) {
+    std.slice.fill(mut to, 0.0)
     let fy = y * 0.25 - d.top.to_f32()
-    if i < d.left || i >= d.left + d.wide || !(fy >= 0.0) || fy >= (d.tall - 1).to_f32() { return (0.0, 0.0, 0.0) }
+    if d.wide == 0 || !(fy >= 0.0) || fy >= (d.tall - 1).to_f32() { return }
     let j = fy.to_u64()
-    let t = fy - j.to_f32()
-    let at = (j * d.wide + i - d.left) * 12
-    let q = d.v[at..at + 12]
-    let r = d.v[at + d.wide * 12..at + d.wide * 12 + 12]
-    let ax = q[0] * p.pull + q[2] * p.squeeze + q[4] * p.wring + q[6] * p.atria + q[8] * p.swell
-    let ay = q[1] * p.pull + q[3] * p.squeeze + q[5] * p.wring + q[7] * p.atria + q[9] * p.swell
-    let bx = r[0] * p.pull + r[2] * p.squeeze + r[4] * p.wring + r[6] * p.atria + r[8] * p.swell
-    let by = r[1] * p.pull + r[3] * p.squeeze + r[5] * p.wring + r[7] * p.atria + r[9] * p.swell
-    (ax + (bx - ax) * t, ay + (by - ay) * t, q[10] + (r[10] - q[10]) * t)
+    let w = d.wide
+    let q = d.v[j * w * SHEETS..(j + 1) * w * SHEETS]
+    let r = d.v[(j + 1) * w * SHEETS..(j + 2) * w * SHEETS]
+    let t = std.simd.f32x8.splat(fy - j.to_f32())
+    let all = to.len() / 3
+    for i in 0..w / 8 {
+        let x = i * 8
+        for o in 0..2u64 {
+            let a = summed(q, x + o * w, w * 2, p)
+            (a + (summed(r, x + o * w, w * 2, p) - a) * t).store_slice(mut to, o * all + d.left + x)
+        }
+        let k = std.simd.f32x8.load_slice(q, x + 10 * w)
+        (k + (std.simd.f32x8.load_slice(r, x + 10 * w) - k) * t).store_slice(mut to, 2 * all + d.left + x)
+    }
+}
+/// The five movements of a pose together, for eight columns.
+@inline fn summed(v: [f32], at: u64, next: u64, p: Pose) -> simd<f32, 8> {
+    std.simd.f32x8.load_slice(v, at) * std.simd.f32x8.splat(p.pull) + std.simd.f32x8.load_slice(v, at + next) * std.simd.f32x8.splat(p.squeeze)
+        + std.simd.f32x8.load_slice(v, at + next * 2) * std.simd.f32x8.splat(p.wring) + std.simd.f32x8.load_slice(v, at + next * 3) * std.simd.f32x8.splat(p.atria)
+        + std.simd.f32x8.load_slice(v, at + next * 4) * std.simd.f32x8.splat(p.swell)
 }
 
 /// How the body around the heart is dragged along: the same bend, dying out where cells may stand.

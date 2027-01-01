@@ -5,13 +5,13 @@ namespace bloodstream.saves
 /// best score of each map; feats and bosses beaten as bits; the last day today's infection was played
 /// with its score; the hints already understood, as bits; and which of the sixty fused cells were ever
 /// made, as bits too.
-pub struct Body {
+@derive(Eq) pub struct Body {
     hearts: Vec<u64>, far: Vec<u64>, strain: Vec<u64>, score: Vec<u64>,
     feats: u64 = 0, bosses: u64 = 0, day: u64 = 0, day_score: u64 = 0, hint: u64 = 0, made: u64 = 0,
 }
-pub fn Body.new() -> Body { Body { hearts: Vec.filled<u64>(3 * bloodstream.cast.STRAINS, 0), far: Vec.filled<u64>(3, 0), strain: Vec.filled<u64>(3, 1), score: Vec.filled<u64>(3, 0) } }
+pub fn Body.new() -> Body { Body { hearts: Vec.filled<u64>(bloodstream.map.MAPS * bloodstream.cast.STRAINS, 0), far: Vec.filled<u64>(bloodstream.map.MAPS, 0), strain: Vec.filled<u64>(bloodstream.map.MAPS, 1), score: Vec.filled<u64>(bloodstream.map.MAPS, 0) } }
 
-fn folder() -> Option<str> needs { std.sys.Env } {
+pub fn folder() -> Option<str> needs { std.sys.Env } {
     let .Some(home) = std.sys.Env.var("HOME") else { return .None }
     .Some("$home/Library/Application Support/Bloodstream")
 }
@@ -35,15 +35,15 @@ pub fn parse(bytes: [u8]) -> Vec<i64> {
 }
 pub fn text(all: [i64]) -> Vec<u8> {
     let out: Vec<u8> = []
-    for i in 0..all.len() { copy(mut out, "${all[i]}"); out.push(if i % 16 == 15 { 10u8 } else { 32u8 }) }
+    for i in 0..all.len() { out.push_i64(all[i]); out.push(if i % 16 == 15 { 10u8 } else { 32u8 }) }
     out.push(10u8)
     out
 }
-fn copy(mut out: Vec<u8>, s: [u8]) { for b in s { out.push(b) } }
-fn store(dir: str, name: str, all: [i64]) needs { std.sys.Fs } {
-    try { std.sys.Fs.make_dir_all(dir)? } catch { std.sys.IoError { .. } => {} }
-    // In one move, so that a crash halfway never leaves half a file.
-    try { std.sys.Fs.write_atomic("$dir/$name", text(all))? } catch { std.sys.IoError { .. } => {} }
+/// First all of it reaches the disk, then its name: whenever the power fails, there is the old file or
+/// the new one.
+fn store(dir: str, name: str, all: [i64]) needs { std.sys.Fs } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.Fs.write_durable("$dir/$name", text(all), .Ordered)?
 }
 
 pub fn load() -> Body needs { std.sys.Env, std.sys.Fs } {
@@ -89,11 +89,33 @@ fn load_from(dir: str) -> Body needs { std.sys.Fs } {
     }
     b
 }
-pub fn keep(b: Body) needs { std.sys.Env, std.sys.Fs } {
-    let .Some(dir) = folder() else { return }
-    keep_in(dir, b)
+
+/// A file to be written: its name and the numbers in it. Without any numbers the file goes.
+pub struct Page { name: str, all: Vec<i64> }
+pub fn Body.page(b: Body) -> Page { Page { name: "body.txt", all: b.numbers() } }
+pub fn run_page(all: [i64]) -> Page { Page { name: "run.txt", all: all.to_vec() } }
+
+/// Where pages come in, and the folder they go to, if there is one.
+pub linear struct Desk { dir: Option<str>, post: std.sync.Channel<Page> }
+/// A desk, and the slot for its pages. Once the slot is released no more will come.
+pub fn Desk.open(move dir: Option<str>) -> (Desk, std.sync.Sink<Page>) {
+    let post = std.sync.Channel.unbounded<Page>()
+    let slot = post.sink()
+    (Desk { dir, post: move post }, move slot)
 }
-fn keep_in(dir: str, b: Body) needs { std.sys.Fs } { store(dir, "body.txt", b.numbers()) }
+/// Writes the pages one after the other, until no more will come. A disk takes longer over a page that
+/// must outlive a power cut than a picture of the game may take, so this has a thread of its own.
+pub fn Desk.work(move d: Desk) needs { std.sys.Fs } {
+    let Desk { dir, post } = d
+    if dir is .Some(to) {
+        while true {
+            let page = try { post.recv()? } catch { std.sync.ChannelClosed { .. } => break }
+            // A disk that is full or locked is no reason to stop the game: the next page gets its own try.
+            try { if page.all.is_empty() { std.sys.Fs.remove("$to/${page.name}")? } else { store(to, page.name, page.all)? } } catch { std.sys.IoError { .. } => continue }
+        }
+    }
+    std.sync.Channel.release(move post)
+}
 pub fn Body.numbers(b: Body) -> Vec<i64> {
     let q: Vec<i64> = [1]
     for v in b.hearts { q.push(v.to_i64()) }
@@ -108,10 +130,6 @@ pub fn Body.numbers(b: Body) -> Vec<i64> {
 pub fn load_run() -> Vec<i64> needs { std.sys.Env, std.sys.Fs } {
     let .Some(dir) = folder() else { return [] }
     numbers("$dir/run.txt")
-}
-pub fn keep_run(all: [i64]) needs { std.sys.Env, std.sys.Fs } {
-    let .Some(dir) = folder() else { return }
-    if all.is_empty() { try { std.sys.Fs.remove("$dir/run.txt")? } catch { std.sys.IoError { .. } => {} } } else { store(dir, "run.txt", all) }
 }
 
 /// Today as one number, like 20261231, the same for everyone on earth.

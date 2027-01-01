@@ -114,7 +114,8 @@ test "before every boss the screen shows who comes, and what it takes when it ge
 }
 
 test "a sum of two cells shows all that can still come of them: four, two, or one" {
-    for a in 0..bloodstream.cast.FIGHTERS { for b in 0..bloodstream.cast.FIGHTERS { if a != b { for p in 0..=2u64 { for q in 0..=2u64 {
+    let pairs: u64 = 0
+    for a in 0..bloodstream.cast.FIGHTERS { for b in 0..bloodstream.cast.FIGHTERS { if a != b { pairs += 1; for p in 0..=2u64 { for q in 0..=2u64 {
         let all = outcomes((a, 3, p), (b, 3, q))
         assert all.len() == (if p == 0 { 2u64 } else { 1u64 }) * (if q == 0 { 2u64 } else { 1u64 })
         for i in 0..all.len() {
@@ -124,6 +125,7 @@ test "a sum of two cells shows all that can still come of them: four, two, or on
             assert (p == 0 || of_a == p) && (q == 0 || of_b == q)
         }
     } } } } }
+    assert pairs == 30
 }
 
 test "every one of the sixty has its own sheet and its own place in the book" {

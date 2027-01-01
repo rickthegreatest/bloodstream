@@ -8,58 +8,67 @@ namespace bloodstream.ink
 
 /// Paints the world as light, and two blurred copies of it for whatever is out of focus.
 pub fn Canvas.expose(mut c: Canvas) needs { std.tasks.Tasks } {
-    let mood = c.mood
-    let wide: Vec<f32> = []
-    for i in 0..128u64 { wide.push(swell(mood, i.to_f32() / 16.0)) }
-    paint(mut c.px, c.cmds, c.parts, c.arts, c.base, c.lean, wide, c.drag, mood, c.scale, c.strip, c.w, c.h, c.ox, c.oy)
-    halve(mut c.quarter, c.px, c.w, 4, 0.0, c.qw, 9)
-    soften(mut c.tall, mut c.haze, c.quarter, c.qw, c.qh, 1)
-    halve(mut c.eighth, c.haze, c.qw, 2, 0.0, c.ew, 9)
+    c.light_up(0.0)
+    if c.haze.is_empty() { c.haze = Vec.filled<f32>(c.qw * c.qh * 3, 0.0) }
+    let haze = std.mem.take(mut c.haze)
+    c.near_glow(0, c.qh, mut haze)
+    let sums = Vec.filled<f32>(c.qw, 0.0)
+    shrink(haze, c.qw, 2, 0.0, mut sums, mut c.eighth)
+    c.haze = haze
     soften(mut c.etall, mut c.far, c.eighth, c.ew, c.eh, 2)
 }
 
 /// Films `world` through a lens, draws this canvas's own shapes over it and finishes the picture.
 pub fn Canvas.film(mut c: Canvas, world: Canvas, lens: Lens) needs { std.tasks.Tasks } {
-    let z = Sizes { w: world.w, h: world.h, qw: world.qw, qh: world.qh, ew: world.ew, eh: world.eh }
-    project(mut c.px, world.px, world.haze, world.far, z, world.ripples, lens, c.cmds, c.parts, c.base, c.lean, c.drag, c.mood, c.scale, c.strip, c.w, c.h)
+    let strips = std.mem.take(mut c.strips)
+    let _ = share_out(mut strips, 0, c.cmds)
+    project(mut strips, c, world, lens)
+    c.strips = strips
     c.print()
 }
 
-fn project(mut to: [f32], px: [f32], haze: [f32], far: [f32], z: Sizes, ripples: [Ripple], lens: Lens, cmds: [Cmd], parts: [Part], base: [f32], lean: [f32], drag: bloodstream.heart.Drag, mood: Mood, scale: f32, rows: u64, w: u64, h: u64) needs { std.tasks.Tasks } {
-    std.tasks.par_for_chunks_mut(mut to, w * 3 * rows) { ix, mut out =>
-        look(px, haze, far, z, ripples, lens, ix, rows, w, mut out)
-        lay_shapes(cmds, parts, [], base, lean, [], drag, mood, scale, [], ix, rows, w, h, 0, 0, mut out)
+fn project(mut strips: [Strip], c: Canvas, world: Canvas, lens: Lens) needs { std.tasks.Tasks } {
+    std.tasks.par_for_chunks_mut(mut strips, 1) { ix, mut s =>
+        s[0].fit(c.w)
+        look(world, lens, ix, c.w, mut s[0].px)
+        s[0].draw(c, ix, c.cmds, c.parts, 0)
+        s[0].shine(c.w, 0.42)
     }
 }
 
-/// One smooth sample of a picture stored as rows of red, green and blue.
-@inline fn taste(src: [f32], w: u64, h: u64, x: f32, y: f32) -> (f32, f32, f32) {
-    let fx = x.clamp(0.0, (w - 1).to_f32() - 0.01)
-    let fy = y.clamp(0.0, (h - 1).to_f32() - 0.01)
-    let x0 = fx.to_u64()
-    let y0 = fy.to_u64()
-    let u = fx - x0.to_f32()
-    let v = fy - y0.to_f32()
-    let a = y0 * w * 3 + x0
-    let b = a + w * 3
+/// One smooth sample of a picture stored as rows of red, green and blue: `a` and `b` are the rows
+/// above and below it, `u` and `v` how far it lies from the pixel at `x` in the upper one.
+@inline fn taste(a: [f32], b: [f32], w: u64, x: u64, u: f32, v: f32) -> (f32, f32, f32) {
     let p = (1.0 - u) * (1.0 - v)
     let q = u * (1.0 - v)
     let r = (1.0 - u) * v
     let s = u * v
-    (src[a] * p + src[a + 1] * q + src[b] * r + src[b + 1] * s,
-     src[a + w] * p + src[a + w + 1] * q + src[b + w] * r + src[b + w + 1] * s,
-     src[a + w * 2] * p + src[a + w * 2 + 1] * q + src[b + w * 2] * r + src[b + w * 2 + 1] * s)
+    (a[x] * p + a[x + 1] * q + b[x] * r + b[x + 1] * s,
+     a[x + w] * p + a[x + w + 1] * q + b[x + w] * r + b[x + w + 1] * s,
+     a[x + w * 2] * p + a[x + w * 2 + 1] * q + b[x + w * 2] * r + b[x + w * 2 + 1] * s)
+}
+/// The column or row before `x`, and how far it is from there, in a picture with `n` of them.
+@inline fn cell_of(x: f32, n: u64) -> (u64, f32) { let f = x.clamp(0.0, (n - 1).to_f32() - 0.01); (f.to_u64(), f - f.to_u64().to_f32()) }
+/// A sample of the sharp picture, and of a blurred one.
+@inline fn sharp(c: Canvas, x: f32, y: f32) -> (f32, f32, f32) {
+    let (i, u) = cell_of(x, c.w)
+    let (j, v) = cell_of(y, c.h)
+    taste(c.row(j), c.row(j + 1), c.w, i, u, v)
+}
+@inline fn vague(src: [f32], w: u64, h: u64, x: f32, y: f32) -> (f32, f32, f32) {
+    let (i, u) = cell_of(x, w)
+    let (j, v) = cell_of(y, h)
+    taste(src[j * w * 3..(j + 1) * w * 3], src[(j + 1) * w * 3..(j + 2) * w * 3], w, i, u, v)
 }
 
-fn look(px: [f32], haze: [f32], far: [f32], z: Sizes, ripples: [Ripple], l: Lens, ix: u64, rows: u64, w: u64, mut out: [f32]) {
-    let n = out.len() / (w * 3)
+fn look(world: Canvas, l: Lens, ix: u64, w: u64, mut out: [f32]) {
     if l.light <= 0.001 { for i in 0..out.len() { out[i] = 0.0 }; return }
-    let per = z.w.to_f32() / WIDE
+    let per = world.scale
     let unit = WIDE / w.to_f32()
     let ca = l.turn.cos()
     let sa = l.turn.sin()
-    for j in 0..n {
-        let y = (ix * rows + j).to_f32()
+    for j in 0..ROWS {
+        let y = (ix * ROWS + j).to_f32()
         let row = j * w * 3
         for x in 0..w {
             let r: f32 = 0.0
@@ -75,8 +84,8 @@ fn look(px: [f32], haze: [f32], far: [f32], z: Sizes, ripples: [Ripple], l: Lens
                     let u = mu + ((s % 2).to_f32() * 0.5 - 0.25) * unit
                     let v = mv + ((s / 2).to_f32() * 0.5 - 0.25) * unit
                     let (sx, sy) = l.at(u, v, ca, sa)
-                    let (qx, qy) = bend(sx * per - 0.5, sy * per - 0.5, ripples)
-                    let (pr, pg, pb) = taste(px, z.w, z.h, qx, qy)
+                    let (qx, qy) = bend(sx * per - 0.5, sy * per - 0.5, world.ripples)
+                    let (pr, pg, pb) = sharp(world, qx, qy)
                     r += pr * 0.25
                     g += pg * 0.25
                     b += pb * 0.25
@@ -84,13 +93,13 @@ fn look(px: [f32], haze: [f32], far: [f32], z: Sizes, ripples: [Ripple], l: Lens
             }
             if soft > 0.004 {
                 let (sx, sy) = l.at(mu, mv, ca, sa)
-                let near = taste(haze, z.qw, z.qh, sx * per * 0.25 - 0.5, sy * per * 0.25 - 0.5)
+                let near = vague(world.haze, world.qw, world.qh, sx * per * 0.25 - 0.5, sy * per * 0.25 - 0.5)
                 let k = soft.min(1.0)
                 r += (near.0 - r) * k
                 g += (near.1 - g) * k
                 b += (near.2 - b) * k
                 if soft > 1.0 {
-                    let wide = taste(far, z.ew, z.eh, sx * per * 0.125 - 0.5, sy * per * 0.125 - 0.5)
+                    let wide = vague(world.far, world.ew, world.eh, sx * per * 0.125 - 0.5, sy * per * 0.125 - 0.5)
                     let k = soft - 1.0
                     r += (wide.0 - r) * k
                     g += (wide.1 - g) * k

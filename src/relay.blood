@@ -3,10 +3,6 @@
 /// head gathers what shines, spreads it over the whole picture and hands back what each hand needs.
 namespace bloodstream.ink
 
-/// Rows in one strip of the picture at a quarter and at an eighth of its size.
-const QUARTER: u64 = 6
-const EIGHTH: u64 = 3
-
 /// What a hand has to know beside the shapes: which strips are its own, which it must paint for
 /// them, and the state of the whole picture. In the plain shape of C, to cross over in one piece.
 @derive(Copy) @repr(C) pub struct Order {
@@ -18,8 +14,8 @@ const EIGHTH: u64 = 3
 }
 
 /// A canvas for the head: it takes the list of shapes and gathers the glow, but paints nothing.
-pub fn Canvas.head(w: u64, h: u64) -> Canvas requires w % 32 == 0 && h % 72 == 0 {
-    let c = Canvas.new(32, 72)
+pub fn Canvas.head(w: u64, h: u64) -> Canvas requires w % 64 == 0 && h % 72 == 0 {
+    let c = Canvas.new(64, 72)
     c.w = w
     c.h = h
     c.scale = w.to_f32() / WIDE
@@ -27,7 +23,8 @@ pub fn Canvas.head(w: u64, h: u64) -> Canvas requires w % 32 == 0 && h % 72 == 0
     c.qh = h / 4
     c.ew = w / 8
     c.eh = h / 8
-    c.quarter = Vec.filled<f32>(c.qw * c.qh * 3, 0.0)
+    c.strips = Vec.from_fn(h / ROWS, { _ => Strip.none() })
+    for s in mut c.strips { s.soft = Vec.filled<f32>(c.qw * 3 * QUARTER, 0.0) }
     c.eighth = Vec.filled<f32>(c.ew * c.eh * 3, 0.0)
     c.etall = Vec.filled<f32>(c.ew * c.eh * 3, 0.0)
     c.far = Vec.filled<f32>(c.ew * c.eh * 3, 0.0)
@@ -38,8 +35,8 @@ pub fn Canvas.head(w: u64, h: u64) -> Canvas requires w % 32 == 0 && h % 72 == 0
 /// one crosses into the next strips those are painted along.
 pub fn Canvas.order(c: Canvas, first: u64, last: u64, mut shapes: [Cmd], mut parts: [Part]) -> Order {
     let o = Order { first: first.to_u32(), last: last.to_u32(), ox: c.ox.to_i32(), oy: c.oy.to_i32(), mood: c.mood }
-    let top = (first * c.strip).to_f32()
-    let low = (last * c.strip).to_f32()
+    let top = (first * ROWS).to_f32()
+    let low = (last * ROWS).to_f32()
     let high = top
     let deep = low
     for i in 0..std.num.min(c.ripples.len(), 10) {
@@ -52,14 +49,14 @@ pub fn Canvas.order(c: Canvas, first: u64, last: u64, mut shapes: [Cmd], mut par
         deep = deep.max(low.min(r.y + far) + r.push + 1.0)
     }
     for i in 0..std.num.min(c.calm.len(), CALMS) { o.calm[i] = c.calm[i]; o.calms += 1u32 }
-    let from = high.max(0.0).to_u64() / c.strip
-    let to = std.num.min((deep.max(0.0).to_u64() + c.strip - 1) / c.strip, c.h / c.strip)
+    let from = high.max(0.0).to_u64() / ROWS
+    let to = std.num.min((deep.max(0.0).to_u64() + ROWS - 1) / ROWS, c.h / ROWS)
     o.from = from.to_u32()
     o.to = to.to_u32()
     let n: u64 = 0
     let m: u64 = 0
     for k in c.cmds {
-        if k.bottom <= from * c.strip || k.top >= to * c.strip || n >= shapes.len() || m + k.count > parts.len() { continue }
+        if k.bottom <= from * ROWS || k.top >= to * ROWS || n >= shapes.len() || m + k.count > parts.len() { continue }
         let q = k
         for i in 0..k.count { parts[m + i] = c.parts[k.first + i] }
         q.first = m
@@ -73,92 +70,72 @@ pub fn Canvas.order(c: Canvas, first: u64, last: u64, mut shapes: [Cmd], mut par
 }
 
 /// Paints the strips of an order, and how brightly its own strips shine.
-pub fn Canvas.paint_order(mut c: Canvas, o: Order, shapes: [Cmd], parts: [Part]) {
+pub fn Canvas.paint_order(mut c: Canvas, o: Order, shapes: [Cmd], parts: [Part]) needs { std.tasks.Tasks } {
     c.mood = o.mood
     c.ox = o.ox.to_i64()
     c.oy = o.oy.to_i64()
-    c.ripples.clear()
-    for i in 0..o.rings.to_u64() { c.ripples.push(o.ring[i]) }
-    c.calm.clear()
-    for i in 0..o.calms.to_u64() { c.calm.push(o.calm[i]) }
-    let wide: Vec<f32> = []
-    for i in 0..128u64 { wide.push(swell(c.mood, i.to_f32() / 16.0)) }
-    let n = c.w * 3 * c.strip
-    for s in o.from.to_u64()..o.to.to_u64() {
-        strip(shapes, parts, c.arts, c.base, c.lean, wide, c.drag, c.mood, c.scale, s, c.strip, c.w, c.h, c.ox, c.oy, mut c.px[s * n..(s + 1) * n])
-    }
-    let q = c.qw * 3 * QUARTER
-    let e = c.ew * 3 * EIGHTH
-    for s in o.first.to_u64()..o.last.to_u64() {
-        shrink(c.px, c.w, 4, 0.42, s, c.qw, mut c.quarter[s * q..(s + 1) * q])
-        shrink(c.quarter, c.qw, 2, 0.0, s, c.ew, mut c.eighth[s * e..(s + 1) * e])
-    }
+    c.ripples = o.ring[0..o.rings.to_u64()].to_vec()
+    c.calm = o.calm[0..o.calms.to_u64()].to_vec()
+    c.swell_now()
+    let strips = std.mem.take(mut c.strips)
+    paint(mut strips[o.from.to_u64()..o.to.to_u64()], c, o.from.to_u64(), shapes, parts, 0.42)
+    c.strips = strips
 }
 
-fn copy_out(all: [f32], a: u64, b: u64, mut out: [f32], mut at: u64) {
-    for i in a..b { out[at + i - a] = all[i] }
-    at += b - a
-}
-fn copy_in(mut all: [f32], a: u64, b: u64, from: [f32], mut at: u64) {
-    for i in a..b { all[i] = from[at + i - a] }
-    at += b - a
-}
+/// Lays numbers at place `at` of a letter to another hand, and moves on.
+fn put(mut out: [f32], mut at: u64, what: [f32]) { at += std.slice.copy_from(mut out[at..at + what.len()], what) }
+/// Takes as many as there is room for.
+fn take(from: [f32], mut at: u64, mut to: [f32]) { at += std.slice.copy_from(mut to, from[at..at + to.len()]) }
 
 /// From a hand to the head: what shines in its strips, small, and its two outer strips less small.
 /// Returns how many numbers that are.
 pub fn Canvas.shine(c: Canvas, first: u64, last: u64, mut out: [f32]) -> u64 {
     let at: u64 = 0
-    let q = c.qw * 3 * QUARTER
-    let e = c.ew * 3 * EIGHTH
-    copy_out(c.eighth, first * e, last * e, mut out, mut at)
-    copy_out(c.quarter, first * q, (first + 1) * q, mut out, mut at)
-    copy_out(c.quarter, (last - 1) * q, last * q, mut out, mut at)
+    for s in first..last { put(mut out, mut at, c.strips[s].eighth) }
+    put(mut out, mut at, c.strips[first].soft)
+    put(mut out, mut at, c.strips[last - 1].soft)
     at
 }
 pub fn Canvas.gather(mut c: Canvas, first: u64, last: u64, from: [f32]) {
     let at: u64 = 0
-    let q = c.qw * 3 * QUARTER
     let e = c.ew * 3 * EIGHTH
-    copy_in(mut c.eighth, first * e, last * e, from, mut at)
-    copy_in(mut c.quarter, first * q, (first + 1) * q, from, mut at)
-    copy_in(mut c.quarter, (last - 1) * q, last * q, from, mut at)
-}
-/// The head spreads the light once all hands have sent theirs.
-pub fn Canvas.spread(mut c: Canvas) needs { std.tasks.Tasks } {
-    soften(mut c.etall, mut c.far, c.eighth, c.ew, c.eh, 1)
-    soften(mut c.etall, mut c.eighth, c.far, c.ew, c.eh, 2)
-    soften(mut c.etall, mut c.far, c.eighth, c.ew, c.eh, 3)
+    take(from, mut at, mut c.eighth[first * e..last * e])
+    take(from, mut at, mut c.strips[first].soft)
+    take(from, mut at, mut c.strips[last - 1].soft)
 }
 
 /// The rows of the wide glow that strips `first` up to `last` need, and the strips beside them.
 fn Canvas.around(c: Canvas, first: u64, last: u64) -> (u64, u64, u64, u64) {
-    let all = c.h / c.strip
+    let all = c.h / ROWS
     (std.num.max(first * EIGHTH, 1) - 1, std.num.min(last * EIGHTH + 1, c.eh), std.num.max(first, 1) - 1, std.num.min(last, all - 1))
 }
 /// From the head to a hand: the light that falls on its strips from all others.
 pub fn Canvas.light_for(c: Canvas, first: u64, last: u64, mut out: [f32]) -> u64 {
     let (a, b, up, down) = c.around(first, last)
     let at: u64 = 0
-    let q = c.qw * 3 * QUARTER
-    copy_out(c.far, a * c.ew * 3, b * c.ew * 3, mut out, mut at)
-    copy_out(c.quarter, up * q, (up + 1) * q, mut out, mut at)
-    copy_out(c.quarter, down * q, (down + 1) * q, mut out, mut at)
+    put(mut out, mut at, c.far[a * c.ew * 3..b * c.ew * 3])
+    put(mut out, mut at, c.strips[up].soft)
+    put(mut out, mut at, c.strips[down].soft)
     at
 }
 /// Takes that light and makes finished pixels of the strips `first` up to `last`.
-pub fn Canvas.finish_order(mut c: Canvas, first: u64, last: u64, from: [f32]) {
+pub fn Canvas.finish_order(mut c: Canvas, first: u64, last: u64, from: [f32], mut out: [u32]) needs { std.tasks.Tasks } {
     let (a, b, up, down) = c.around(first, last)
     let at: u64 = 0
-    let q = c.qw * 3 * QUARTER
-    copy_in(mut c.far, a * c.ew * 3, b * c.ew * 3, from, mut at)
-    if up < first { copy_in(mut c.quarter, up * q, (up + 1) * q, from, mut at) } else { at += q }
-    if down >= last { copy_in(mut c.quarter, down * q, (down + 1) * q, from, mut at) }
-    for s in up..down + 1 { blur_across(c.quarter, c.qw, s, 1, mut c.tall[s * q..(s + 1) * q]) }
-    let row = c.qw * 3
-    for y in std.num.max(first * QUARTER, 1) - 1..std.num.min(last * QUARTER + 1, c.qh) { blur_down(c.tall, c.qw, c.qh, y, 1, mut c.haze[y * row..(y + 1) * row]) }
-    let z = Sizes { w: c.w, h: c.h, qw: c.qw, qh: c.qh, ew: c.ew, eh: c.eh }
-    let n = c.w * c.strip
-    for s in first..last { finish(c.px, c.haze, c.far, z, c.ripples, c.calm, c.mood, s, c.strip, mut c.out[s * n..(s + 1) * n]) }
+    take(from, mut at, mut c.far[a * c.ew * 3..b * c.ew * 3])
+    for s in [up, down] {
+        c.strips[s].fit(c.w)
+        // Its own strips it knows already.
+        if s < first || s >= last { take(from, mut at, mut c.strips[s].soft) } else { at += c.strips[s].soft.len() }
+    }
+    develop(mut out[0..(last - first) * c.w * ROWS], c, first)
+}
+/// A canvas for a hand, which gives its pixels away as soon as they are finished.
+pub fn Canvas.hand(w: u64, h: u64) -> Canvas requires w % 64 == 0 && h % 72 == 0 {
+    let c = Canvas.new(w, h)
+    c.out = []
+    c.web = true
+    c
 }
 
 // ---- a level that is opened by several hands ------------------------------------------------------
@@ -166,18 +143,18 @@ pub fn Canvas.finish_order(mut c: Canvas, first: u64, last: u64, from: [f32]) {
 /// The still picture of strips `first` up to `last`, and how the stream leans there, for the others.
 pub fn Canvas.ground(c: Canvas, first: u64, last: u64, mut out: [f32]) -> u64 {
     let at: u64 = 0
-    let n = c.w * PLANES * c.strip
-    let m = c.w / 8 * 4 * c.strip
-    copy_out(c.base, first * n, last * n, mut out, mut at)
-    copy_out(c.lean, first * m, last * m, mut out, mut at)
+    let n = c.w * PLANES * ROWS
+    let m = c.w / 8 * 4 * ROWS
+    put(mut out, mut at, c.base[first * n..last * n])
+    put(mut out, mut at, c.lean[first * m..last * m])
     at
 }
 pub fn Canvas.ground_in(mut c: Canvas, first: u64, last: u64, from: [f32]) {
     let at: u64 = 0
-    let n = c.w * PLANES * c.strip
-    let m = c.w / 8 * 4 * c.strip
-    copy_in(mut c.base, first * n, last * n, from, mut at)
-    copy_in(mut c.lean, first * m, last * m, from, mut at)
+    let n = c.w * PLANES * ROWS
+    let m = c.w / 8 * 4 * ROWS
+    take(from, mut at, mut c.base[first * n..last * n])
+    take(from, mut at, mut c.lean[first * m..last * m])
 }
 /// The `n`th picture of the heart, for the others: its width, height and scale, then all the rest.
 pub fn Canvas.art_size(c: Canvas, n: u64) -> u64 { let a = bloodstream.heart.ORDER[n]; 3 + c.arts[a].px.len() + c.arts[a].from.len() + c.arts[a].to.len() }
@@ -187,9 +164,9 @@ pub fn Canvas.art_out(c: Canvas, n: u64, mut out: [f32]) {
     out[1] = c.arts[i].h.to_f32()
     out[2] = c.arts[i].s
     let at: u64 = 3
-    copy_out(c.arts[i].px, 0, c.arts[i].px.len(), mut out, mut at)
-    copy_out(c.arts[i].from, 0, c.arts[i].from.len(), mut out, mut at)
-    copy_out(c.arts[i].to, 0, c.arts[i].to.len(), mut out, mut at)
+    put(mut out, mut at, c.arts[i].px)
+    put(mut out, mut at, c.arts[i].from)
+    put(mut out, mut at, c.arts[i].to)
 }
 pub fn Canvas.art_in(mut c: Canvas, n: u64, from: [f32]) {
     let i = bloodstream.heart.ORDER[n]
@@ -197,8 +174,8 @@ pub fn Canvas.art_in(mut c: Canvas, n: u64, from: [f32]) {
     let h = from[1].to_u64()
     let a = bloodstream.heart.Art { w, h, s: from[2], pose: bloodstream.heart.shape(bloodstream.heart.MOMENTS[i]), px: Vec.filled<f32>(w * h * 4, 0.0), from: Vec.filled<f32>(h, 0.0), to: Vec.filled<f32>(h, 0.0) }
     let at: u64 = 3
-    copy_in(mut a.px, 0, w * h * 4, from, mut at)
-    copy_in(mut a.from, 0, h, from, mut at)
-    copy_in(mut a.to, 0, h, from, mut at)
+    take(from, mut at, mut a.px)
+    take(from, mut at, mut a.from)
+    take(from, mut at, mut a.to)
     c.arts[i] = a
 }

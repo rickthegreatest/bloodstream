@@ -78,7 +78,7 @@ pub fn App.new() -> App {
 /// Hands over what was on disk: each map starts at the hardest strain that is open.
 pub fn App.wake(mut a: App, move body: bloodstream.saves.Body, move kept: Vec<i64>, today: u64, salt: u32) {
     a.told = body.hint
-    for i in 0..3u64 { a.level[i] = body.strain[i] }
+    for i in 0..bloodstream.map.MAPS { a.level[i] = body.strain[i] }
     a.body = body
     a.today = today
     a.salt = salt
@@ -183,14 +183,12 @@ fn App.day_name(a: App) -> str { if a.day == a.today { "TODAY'S INFECTION" } els
 pub fn daily(day: u64) -> (u64, u64, u32) {
     let seed = (day * 2654435761 % 4294967291).to_u32()
     let d = bloodstream.run.dice(seed, 5)
-    let map = bloodstream.run.pick(mut d, 3)
+    let map = bloodstream.run.pick(mut d, bloodstream.map.MAPS)
     (map, 1 + bloodstream.run.pick(mut d, 4), seed)
 }
 
 fn App.chosen_at(a: App) -> Option<u64> {
-    if a.chosen == 0u32 { return .None }
-    for i in 0..a.g.guards.len() { if a.g.guards[i].id == a.chosen { return .Some(i) } }
-    .None
+    if a.chosen == 0u32 { .None } else { a.g.guard_by(a.chosen) }
 }
 /// How many big buttons the chosen cell's sheet has: upgrade, two paths, partners to fuse with, or
 /// the ways in which a fused one can ripen.
@@ -427,6 +425,8 @@ fn App.bosses(a: App) -> u64 {
     b
 }
 pub fn App.has_feat(a: App, f: u64) -> bool { (a.body.feats >> f) % 2 == 1 }
+/// How many feats are done.
+fn App.feats(a: App) -> u64 { let n: u64 = 0; for f in 0..bloodstream.cast.FEATS { if a.has_feat(f) { n += 1 } }; n }
 /// Rewards a feat the moment it happens: its card can turn up in this very run.
 fn App.prove(mut a: App) {
     let b = a.bosses()
@@ -783,11 +783,6 @@ fn App.tag(a: App, mut k: bloodstream.ink.Canvas, s: str, x: f32, y: f32, ink: b
     k.panel(mid - w * 0.5, y - 10.0, w, 20.0, 10.0, PANEL, PANEL_LOW, 0.90, 0.16)
     a.word(mut k, s, mid, y - 4.0, 8.0, ink, 1.0, .Middle)
 }
-fn App.pill(a: App, mut k: bloodstream.ink.Canvas, s: str, y: f32, size: f32, ink: bloodstream.ink.Rgb, u: f32) {
-    let w = a.type.width(s, size, size * 0.1) + 44.0
-    k.panel(640.0 - w * 0.5, y, w, 32.0, 16.0, PANEL, PANEL_LOW, 0.92 * u, 0.16 * u)
-    a.word(mut k, s, 640.0, y + 16.0 - size * 0.5, size, ink, u, .Middle)
-}
 
 pub fn App.draw(mut a: App, mut k: bloodstream.ink.Canvas) {
     a.on = false
@@ -963,9 +958,7 @@ fn App.ghost(mut a: App, mut k: bloodstream.ink.Canvas) {
             if t.kind >= bloodstream.cast.FIGHTERS || t.kind == kind || std.f32.hypot(t.x - a.x, t.y - a.y) > bloodstream.cast.FUSE_REACH { continue }
             k.ring(t.x, t.y, 24.0, 1.2, GOLD, 0.65, 1.0, false)
             lean += t.x - a.x
-            let known = false
-            for n in near { if n == (t.kind, t.path) { known = true } }
-            if !known && near.len() < 3 { near.push((t.kind, t.path)) }
+            if near.len() < 3 && !near.contains((t.kind, t.path)) { near.push((t.kind, t.path)) }
         }
         if !near.is_empty() && !bad {
             let h = 14.0 + near.len().to_f32() * 34.0
@@ -1433,9 +1426,8 @@ fn App.roster(a: App, n: u64) -> Vec<bloodstream.cast.Group> {
         }
         if !known { out.push(q) }
     }
-    let sorted: Vec<bloodstream.cast.Group> = []
-    for first in [true, false] { for q in out { if bloodstream.cast.breed(q.kind).boss == first { sorted.push(q) } } }
-    sorted
+    // Bosses come first.
+    out.sorted_by_key({ q => !bloodstream.cast.breed(q.kind).boss })
 }
 
 fn App.go_button(mut a: App, mut k: bloodstream.ink.Canvas) {
@@ -1788,7 +1780,7 @@ fn App.sheet_panel(mut a: App, mut k: bloodstream.ink.Canvas) {
         if n.kind < 99 {
             face(mut k, n.kind, n.path, s.x + 23.0, v + 9.0, 7.0, a.clock, 1.0)
             let name = bloodstream.cast.path_name(n.kind, n.path)
-            a.word(mut k, name.clone(), s.x + 42.0, v + 5.5, 6.8, SOFT, 1.0, .Left)
+            a.word(mut k, name, s.x + 42.0, v + 5.5, 6.8, SOFT, 1.0, .Left)
             let e = s.x + 50.0 + a.type.width(name, 6.8, 0.68)
             a.fits(mut k, n.text, e, v + 5.5, 7.0, s.x + s.w - 12.0 - e, n.ink, 1.0)
             v += 21.0
@@ -1820,7 +1812,7 @@ fn App.sheet_panel(mut a: App, mut k: bloodstream.ink.Canvas) {
         } else if t.level > 3 {
             // A bead for every time it went this way, as around the cell itself.
             let u: f32 = if can { 1.0 } else { 0.55 }
-            a.word(mut k, name.clone(), b.x + 12.0, b.y + 9.0, 9.2, tint.mix(INK, 0.2), u, .Left)
+            a.word(mut k, name, b.x + 12.0, b.y + 9.0, 9.2, tint.mix(INK, 0.2), u, .Left)
             a.word(mut k, "+${(bloodstream.cast.RIPENS * 100.0).round().to_u64()}%", b.x + 22.0 + a.type.width(name, 9.2, 0.92), b.y + 9.0, 9.2, INK, u, .Left)
             a.word(mut k, "${cost.to_u64()}", b.x + b.w - 10.0, b.y + 9.0, 9.2, ink, 1.0, .Right)
             let had = [t.ripe - t.quick - t.wide, t.quick, t.wide][way]
@@ -1828,7 +1820,7 @@ fn App.sheet_panel(mut a: App, mut k: bloodstream.ink.Canvas) {
         } else {
             // A fighter that goes its own way will look like this.
             let e = if path > 0 && t.kind < bloodstream.cast.FIGHTERS { face(mut k, t.kind, path, b.x + 22.0, b.y + 22.0, 10.5, a.clock, if can { 1.0 } else { 0.5 }); b.x + 51.0 } else { b.x + 12.0 }
-            a.word(mut k, name.clone(), e, b.y + 9.0, 9.2, ink, 1.0, .Left)
+            a.word(mut k, name, e, b.y + 9.0, 9.2, ink, 1.0, .Left)
             a.word(mut k, "${cost.to_u64()}", b.x + b.w - 10.0, b.y + 9.0, 9.2, ink, 1.0, .Right)
             a.word(mut k, says, e, b.y + 26.0, 7.0, INK, if can { 0.95 } else { 0.6 }, .Left)
         }

@@ -465,8 +465,6 @@ pub fn strain_says(s: u64) -> str { STRAIN_SAYS[s - 1] }
 
 /// How close a cell must stand to a swollen lymph node to be helped by it.
 pub const LYMPH: f32 = 78.0
-const GIFTS: [str; 3] = ["30% HARDER", "25% FASTER", "20% FURTHER"]
-pub fn gift_says(g: u64) -> str { GIFTS[g] }
 
 // ---- how hard it gets ------------------------------------------------------------------------------
 

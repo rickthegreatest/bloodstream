@@ -230,8 +230,7 @@ fn Bot.opener(g: bloodstream.game.Game) -> u64 {
     for q in g.plan.wave(g.wave + 1) { let f = bloodstream.cast.breed(q.kind); weight[f.class] += f.hp * q.count.to_f32() * (if f.class == 1 { 2.0f32 } else { 1.0f32 }) }
     for t in g.guards { let f = bloodstream.cast.family(t.kind).0; if f < 3 { weight[f] *= 0.62 } }
     let c: u64 = if weight[0] >= weight[1] && weight[0] >= weight[2] { 0 } else if weight[1] >= weight[2] { 1 } else { 2 }
-    let slow = false
-    for t in g.guards { if t.kind == bloodstream.cast.PLATE { slow = true } }
+    let slow = g.guards.any({ t => t.kind == bloodstream.cast.PLATE })
     match c { 0 => if g.guards.len() % 3 == 2 { 1 } else { 0 }, 1 => 3, _ => if slow { 4 } else { 2 } }
 }
 

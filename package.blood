@@ -2,8 +2,8 @@
 /// and src/web.blood lets a web page run it too.
 Package {
     name: "bloodstream"
-    version: "1.1.0"
-    toolchain: "0.0.26"
+    version: "1.1.1"
+    toolchain: "0.0.30"
     src: "src"
     entry: "bloodstream.main"
     // Native calls, only from src/mac.blood: Blood has no window or speaker of its own, so the game
@@ -28,6 +28,8 @@ Package {
             // What a web page may call, from src/web.blood.
             "bs_*",
         ]
-        macos: Link { frameworks: ["AppKit", "QuartzCore", "Metal", "AudioToolbox"] }
+        links: [
+            Link { target: "macos", frameworks: ["AppKit", "QuartzCore", "Metal", "AudioToolbox"] }
+        ]
     }
 }

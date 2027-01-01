@@ -1,19 +1,19 @@
 /// The laboratory: robots play whole runs, faster than any person could, and tell how they went.
 /// `blood build bloodstream.lab.main --release -o bloodstream-lab`, then
-/// `bloodstream-lab MAP STYLE STRAIN SEED COUNT`: one line for each run.
+/// `bloodstream-lab MAP STYLE STRAIN SEED COUNT`: one line for each run, or
+/// `bloodstream-lab strength`: how long a few cells of every sort last by themselves.
 namespace bloodstream.lab
 
 fn pad(s: str, n: u64) -> str { let out = s.clone(); while out.len() < n { out = " $out" }; out }
 
-/// Plays one run and tells wave by wave what happened, or with `brief` only how it ended.
-pub fn feel(which: u64, seed: u32, style: u64, strain: u64, brief: bool) -> str { tuned(which, seed, style, strain, brief, []) }
-/// The same with every wave made harder or easier by a share, in thousandths.
-fn tuned(which: u64, seed: u32, style: u64, strain: u64, brief: bool, hard: [u64]) -> str {
+/// Plays one run and tells wave by wave what happened, or with `brief` only how it ended. `hard`
+/// makes every wave harder or easier by a share, in thousandths.
+fn tuned(which: u64, seed: u32, robot: u64, strain: u64, brief: bool, hard: [u64]) -> str {
     let g = bloodstream.game.Game.begin(bloodstream.run.Plan.new(which, seed, strain), 100)
     // Styles from 1000 on leave something out, to see what it is worth: 1 the new cards, 2 the lymph
     // nodes, 4 ripening, 8 cards altogether.
-    let without = style / 1000
-    let style = style % 1000
+    let without = robot / 1000
+    let style = robot % 1000
     if without % 2 == 1 { for c in 12..bloodstream.cast.CARDS { g.open[c] = false } }
     if without / 2 % 2 == 1 { g.plan.lymph.clear() }
     let bare = without / 8 % 2 == 1
@@ -67,10 +67,63 @@ fn tuned(which: u64, seed: u32, style: u64, strain: u64, brief: bool, hard: [u64
     if brief { "m$which st$style sd$seed x$strain ${bloodstream.cast.foe_name(g.plan.boss)} $end |$short" } else { "$line\n  $end" }
 }
 
+/// The wave that `n` free cells of one sort reach in the lungs, from the sixth on and without any
+/// energy, on average; the more invaders the last one left, the less it counts.
+pub fn strength(kind: u64, path: u64, n: u64) -> f32 {
+    let sum: f32 = 0.0
+    for seed in 1..=2u32 {
+        let g = bloodstream.game.Game.begin(bloodstream.run.Plan.new(1, seed * 17u32, 1), 60)
+        let b = bloodstream.bot.Bot.new(g, bloodstream.bot.CASUAL)
+        let fused = kind >= bloodstream.cast.FUSED
+        // A robot finds the places, for whichever parent reaches further.
+        let (p, q) = if fused { bloodstream.cast.parents(kind) } else { (kind, kind) }
+        let scout = if bloodstream.cast.stat(p, 1, 0).range > bloodstream.cast.stat(q, 1, 0).range { p } else { q }
+        for i in 0..n {
+            g.energy = 9999.0
+            let _ = b.put(mut g, scout, 0.0, 0.0, 9999.0)
+            g.guards[i].kind = kind
+            g.guards[i].level = if fused { 4 } else { 3 }
+            g.guards[i].path = path
+            if bloodstream.cast.stat(kind, 4, path).form == bloodstream.cast.SNIPE { g.guards[i].rule = 2 }
+        }
+        g.retune()
+        g.wave = 5
+        g.rest = 1.0
+        while g.state < bloodstream.game.WON && g.time < 1200.0 {
+            g.offer.clear()
+            g.energy = 0.0
+            g.endless = g.wave >= bloodstream.cast.WAVES
+            g.step(1.0 / 60.0)
+            g.pings.clear()
+        }
+        sum += g.wave.to_f32() + 1.0 - (g.foes.len() + g.due.len()).to_f32() * 0.01
+    }
+    sum / 2.0
+}
+/// Every sort of cell there is, with its way: twelve grown fighters and the sixty.
+pub fn sorts() -> Vec<(u64, u64)> {
+    let out: Vec<(u64, u64)> = []
+    for kind in 0..bloodstream.cast.FIGHTERS { for path in 1..=2u64 { out.push((kind, path)) } }
+    for kind in bloodstream.cast.FUSED..bloodstream.cast.KINDS { for path in 1..=4u64 { out.push((kind, path)) } }
+    out
+}
+/// Twice as many of those that are not fused: they cost about half.
+pub fn strengths(all: [(u64, u64)]) -> Vec<f32> needs { std.tasks.Tasks } { std.tasks.par_map(all, { s => strength(s.0, s.1, if s.0 < bloodstream.cast.FUSED { 8 } else { 4 }) }) }
+
 fn num(args: [str], i: u64, or: u64) -> u64 { if args.len() > i { std.num.parse_u64(args[i]) ?? or } else { or } }
 pub fn main() -> u8 needs { std.sys.Stdio } {
-    provide { std.sys.SystemEnv } {
+    provide { std.sys.SystemEnv, std.tasks.PoolTasks } {
         let args = std.os.args()
+        if args.len() > 0 && args[0] == "strength" {
+            let all = sorts()
+            let waves = strengths(all)
+            for i in 0..all.len() {
+                let (kind, path) = all[i]
+                let name = if kind < bloodstream.cast.FUSED { "${bloodstream.cast.cell_name(kind, 0)}, ${bloodstream.cast.path_name(kind, path)}" } else { bloodstream.cast.cell_name(kind, path).clone() }
+                std.sys.Stdio.eprintln("${pad("${(waves[i] * 10.0).round() / 10.0}", 5)}  $name")
+            }
+            return 0
+        }
         let first = num(args, 3, 1)
         let hard: Vec<u64> = []
         for i in 5..args.len() { hard.push(num(args, i, 1000)) }

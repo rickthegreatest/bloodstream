@@ -265,7 +265,17 @@ fn stage_scene(mut a: bloodstream.app.App, scene: u32, n: u64) {
 fn picture(sharp: bool) -> bloodstream.ink.Canvas { if sharp { bloodstream.ink.Canvas.new(2560, 1440) } else { bloodstream.ink.Canvas.new(1920, 1080) } }
 
 /// Runs the game. `limit` frames (0 = until closed) lets a check time the real window.
-fn play(limit: u64, force: bool) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bloodstream.mac.Sys } {
+fn play(limit: u64, force: bool) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.sys.Threads, std.tasks.Tasks, bloodstream.mac.Sys } {
+    let (desk, keep) = bloodstream.saves.Desk.open(bloodstream.saves.folder())
+    match std.sys.Thread.spawn(move desk, std.sys.Thread.Options { name: .Some("saves") }, { move d => d.work() }) {
+        // At the end it waits for what is still on its way to the disk.
+        .Ok(clerk) => { show(limit, force, keep); std.sync.Sink.release(move keep); std.sys.Thread.join(move clerk) }
+        // No thread to be had: then it is all written at the end.
+        .Err(e) => { let std.sys.Thread.SpawnError { arg, error: _ } = e; show(limit, force, keep); std.sync.Sink.release(move keep); arg.work() }
+    }
+}
+/// The game itself. What has to be kept goes into `keep`.
+fn show(limit: u64, force: bool, keep: std.sync.Sink<bloodstream.saves.Page>) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs, std.sys.Clock, std.tasks.Tasks, bloodstream.mac.Sys } {
     let screen = bloodstream.mac.Screen.open(c"Bloodstream", 1920, 1080)
     let k = picture(false)
     let a = bloodstream.app.App.new()
@@ -334,8 +344,8 @@ fn play(limit: u64, force: bool) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs,
             k.render()
             screen.present(frame, k.out)
         }
-        if !a.saved { a.saved = true; bloodstream.saves.keep(a.body) }
-        if a.parked { a.parked = false; bloodstream.saves.keep_run(a.kept) }
+        if !a.saved { a.saved = true; let _ = keep.try_send(a.body.page()) }
+        if a.parked { a.parked = false; let _ = keep.try_send(bloodstream.saves.run_page(a.kept)) }
         if a.mode == bloodstream.app.TITLE && frames % 600 == 0 { a.today = bloodstream.saves.today() }
         let spent = std.perf.now_ns() - start
         if front && !paint && !forging { load += (spent.to_f32() / 1.0e9 - load) * 0.02 }
@@ -345,7 +355,7 @@ fn play(limit: u64, force: bool) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs,
     }
     speaker.stop()
     // Closing the window halfway loses nothing: next time the run can go on.
-    if limit == 0 { a.leave(); if a.parked { bloodstream.saves.keep_run(a.kept) } }
+    if limit == 0 { a.leave(); if a.parked { let _ = keep.try_send(bloodstream.saves.run_page(a.kept)) } }
     if limit > 0 {
         let secs = (std.perf.now_ns() - begun).to_f64() / 1.0e9
         std.sys.Stdio.eprintln("frames $frames in $secs s, work ${work / 1000 / std.num.max(frames, 1)} us average, ${worst / 1000} us worst, $slow over 15 ms, $late late, painted in ${painted / 1000000} ms, rhythm ${1.0 / pace.rhythm} Hz, picture ${k.w} wide, sound ${speaker.on} wrote ${speaker.written} heard ${speaker.heard()}")
@@ -353,7 +363,7 @@ fn play(limit: u64, force: bool) needs { std.sys.Stdio, std.sys.Env, std.sys.Fs,
 }
 
 pub fn main() -> u8 needs { std.sys.Stdio } {
-    provide { std.tasks.PoolTasks, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, bloodstream.mac.Sys } {
+    provide { std.tasks.PoolTasks, std.sys.Threads.Live, std.sys.SystemFs, std.sys.SystemEnv, std.sys.Clock.Live, bloodstream.mac.Sys } {
         let args = std.os.args()
         if args.len() > 3 && args[0] == "shot" { snapshot(args) }
         else if args.len() > 1 && args[0] == "time" { play(std.num.parse_u64(args[1]) ?? 300, args.len() > 2) }

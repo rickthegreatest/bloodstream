@@ -77,7 +77,7 @@ fn catmull(a: f32, b: f32, c: f32, d: f32, t: f32) -> f32 {
 
 /// `starts` and `ends` are the pulse distances at both ends, so branches meet in step; a vessel that
 /// starts at -1 comes from outside and simply runs on as far as it is long.
-fn Map.add(mut m: Map, pts: [f32], r0: f32, r1: f32, a: i32, b: i32, entry: bool, starts: f32, ends: f32) {
+fn Map.add(mut m: Map, pts: [f32], r0: f32, r1: f32, a: i32, b: i32, entry: bool, begins: f32, ends: f32) {
     let first = m.nodes.len()
     let n = pts.len() / 2
     let fine: Vec<P> = []
@@ -93,8 +93,8 @@ fn Map.add(mut m: Map, pts: [f32], r0: f32, r1: f32, a: i32, b: i32, entry: bool
     fine.push(P { x: pts[n * 2 - 4], y: pts[n * 2 - 3] })
     let total: f32 = 0.0
     for i in 1..fine.len() { total += std.f32.hypot(fine[i].x - fine[i - 1].x, fine[i].y - fine[i - 1].y) }
-    let from_outside = starts < 0.0
-    let starts = if starts < 0.0 { ends - total } else { starts }
+    let from_outside = begins < 0.0
+    let starts = if from_outside { ends - total } else { begins }
     let count = (total / STEP).to_u64() + 1
     let gap = total / (count - 1).to_f32()
     let walked: f32 = 0.0
@@ -594,9 +594,9 @@ pub fn Map.site(m: Map) -> Site {
 /// Paints only the strip that begins `ix` strips down.
 pub fn Site.strip(s: Site, mut c: bloodstream.ink.Canvas, ix: u64) {
     let n = c.w * bloodstream.ink.PLANES * ROWS
-    for i in ix * c.strip / ROWS..(ix + 1) * c.strip / ROWS { bake_rows(s.body, c.w, c.scale, i, mut c.base[i * n..(i + 1) * n]) }
+    for i in ix * bloodstream.ink.ROWS / ROWS..(ix + 1) * bloodstream.ink.ROWS / ROWS { bake_rows(s.body, c.w, c.scale, i, mut c.base[i * n..(i + 1) * n]) }
     let m = c.w / 8 * 4
-    for y in ix * c.strip..(ix + 1) * c.strip {
+    for y in ix * bloodstream.ink.ROWS..(ix + 1) * bloodstream.ink.ROWS {
         for i in y * m..(y + 1) * m { c.lean[i] = 0.0 }
         lean_row(s.tubes, s.mouths, c.w / 8, c.scale, y, mut c.lean[y * m..(y + 1) * m])
     }

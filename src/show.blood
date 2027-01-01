@@ -316,8 +316,7 @@ fn App.recipe(a: App, mut k: bloodstream.ink.Canvas, kind: u64, path: u64) {
 
 fn App.book_of_feats(a: App, mut k: bloodstream.ink.Canvas) {
     // Every feat opens a card.
-    let n: u64 = 0
-    for f in 0..bloodstream.cast.FEATS { if a.has_feat(f) { n += 1 } }
+    let n = a.feats()
     cards_sign(mut k, 612.0, 77.0, 12.0, true, 1.0)
     a.word(mut k, "$n/${bloodstream.cast.FEATS}", 634.0, 71.0, 12.0, GOLD, 1.0, .Left)
     for f in 0..bloodstream.cast.FEATS {
@@ -382,7 +381,6 @@ fn App.book_of_foes(a: App, mut k: bloodstream.ink.Canvas) {
 
 fn App.lines(mut a: App, mut k: bloodstream.ink.Canvas, u: f32) {
     let menu = a.menu()
-    let lost = a.g.state == bloodstream.game.LOST
     for i in 0..menu.len() {
         let label = match menu[i] {
             RESUME => "KEEP GOING"
@@ -484,9 +482,7 @@ fn App.goals(a: App) -> Vec<u64> {
         let most: f32 = -1.0
         for i in 0..left.len() { let (n, of) = a.progress(left[i]); let q = n.to_f32() / of.to_f32(); if q > most { most = q; best = i } }
         out.push(left[best])
-        let last = left.len() - 1
-        left[best] = left[last]
-        left.truncate(last)
+        bloodstream.game.pluck(mut left, best)
     }
     out
 }
@@ -570,7 +566,7 @@ fn App.title(mut a: App, mut k: bloodstream.ink.Canvas) {
         let (head, says) = match doors[i] {
             BACK => ("GO ON", if other { "LOST ONCE A NEW RUN PASSES WAVE 1" } else { "${bloodstream.map.title(std.num.clamp(a.kept[2], 0, 2).to_u64())}, AFTER WAVE ${a.kept[5]}" })
             DAILY => ("TODAY'S INFECTION", if a.body.day == a.today && a.body.day_score > 0 { "YOUR BEST TODAY: ${grouped(a.body.day_score)}" } else { "${bloodstream.map.title(map)}, STRAIN $strain. ALL CARDS OPEN" })
-            _ => { let n: u64 = 0; for f in 0..bloodstream.cast.FEATS { if a.has_feat(f) { n += 1 } }; if new { ("HOW IT WORKS", "YOUR CELLS, FUSIONS AND INVADERS") } else { ("FEATS AND BOOK", "$n OF ${bloodstream.cast.FEATS} FEATS DONE") } }
+            _ => if new { ("HOW IT WORKS", "YOUR CELLS, FUSIONS AND INVADERS") } else { ("FEATS AND BOOK", "${a.feats()} OF ${bloodstream.cast.FEATS} FEATS DONE") }
         }
         a.word(mut k, head, x, y + 9.0, 9.4, if doors[i] == BACK { GOLD } else { INK.mix(GOLD, w) }, 1.0, .Left)
         a.word(mut k, says, x, y + 27.0, 6.8, if other && doors[i] == BACK { HOT.mix(INK, 0.4) } else { SOFT }, 1.0, .Left)

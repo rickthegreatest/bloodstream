@@ -266,13 +266,3 @@ pub fn Flow.nearest(f: Flow, x: f32, y: f32, r: f32) -> Option<u64> {
     }
     out
 }
-
-/// Takes a cell out of the stream; fresh blood replaces it at an entry.
-pub fn Flow.lose(mut f: Flow, m: bloodstream.map.Map, i: u64) {
-    let e = m.springs[i % m.springs.len()]
-    f.reds[i].e = e
-    f.reds[i].s = 0.0
-    f.reds[i].eddy = 0.0
-    f.reds[i].dx = 0.0
-    f.reds[i].dy = 0.0
-}

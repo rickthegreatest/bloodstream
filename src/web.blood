@@ -94,7 +94,7 @@ fn places(m: bloodstream.map.Map) -> Vec<bloodstream.heart.Art> {
 pub fn Hand.new(w: u64, h: u64) -> Hand {
     let map = bloodstream.map.Map.new(0)
     let site = map.site()
-    Hand { k: bloodstream.ink.Canvas.new(w, h), map, site }
+    Hand { k: bloodstream.ink.Canvas.hand(w, h), map, site }
 }
 /// Another level.
 pub fn Hand.open(mut p: Hand, map: u64) { p.map = bloodstream.map.Map.new(map); p.site = p.map.site(); p.k.arts = places(p.map) }
@@ -105,11 +105,8 @@ pub fn Hand.settle(mut p: Hand) -> u32 needs { std.tasks.Tasks } { p.map.ready(p
 /// Makes one of them, and returns how many numbers it is.
 pub fn Hand.forge(mut p: Hand, n: u64) -> u32 needs { std.tasks.Tasks } { p.k.forge_one(n); p.k.art_size(n).to_u32() }
 /// Finishes the strips with the light from the head, as the pixels a web page wants.
-pub fn Hand.finish(mut p: Hand, first: u64, last: u64, from: [f32], mut out: [u32]) {
-    p.k.finish_order(first, last, from)
-    let at = first * p.k.strip * p.k.w
-    // Red and blue change places.
-    for i in 0..std.num.min(out.len(), p.k.out.len() - at) { let v = p.k.out[at + i]; out[i] = (v & 0xFF00_FF00u32) | (v >> 16u32 & 0xFFu32) | ((v & 0xFFu32) << 16u32) }
+pub fn Hand.finish(mut p: Hand, first: u64, last: u64, from: [f32], mut out: [u32]) needs { std.tasks.Tasks } {
+    p.k.finish_order(first, last, from, mut out)
 }
 
 // ---- what the page calls -----------------------------------------------------------------------
@@ -166,7 +163,7 @@ pub fn Hand.finish(mut p: Hand, first: u64, last: u64, from: [f32], mut out: [u3
     std.hot.box_put<Hand>(h, p)
 }
 @export("bs_art_in") pub fn bs_art_in(h: u64, n: u32, from: [f32]) { std.hot.with_box_mut<Hand, ()>(h, { mut p: Hand => p.k.art_in(n.to_u64(), from) }) }
-@export("bs_paint") pub fn bs_paint(h: u64, order: [bloodstream.ink.Order], shapes: [bloodstream.ink.Cmd], parts: [bloodstream.ink.Part]) { std.hot.with_box_mut<Hand, ()>(h, { mut p: Hand => p.k.paint_order(order[0], shapes, parts) }) }
+@export("bs_paint") pub fn bs_paint(h: u64, order: [bloodstream.ink.Order], shapes: [bloodstream.ink.Cmd], parts: [bloodstream.ink.Part]) { provide { std.tasks.PoolTasks } { std.hot.with_box_mut<Hand, ()>(h, { mut p: Hand => p.k.paint_order(order[0], shapes, parts) }) } }
 @export("bs_shine") pub fn bs_shine(h: u64, first: u32, last: u32, mut out: [f32]) -> u32 {
     let p = std.hot.box_take<Hand>(h)
     let n = p.k.shine(first.to_u64(), last.to_u64(), mut out)
@@ -175,7 +172,7 @@ pub fn Hand.finish(mut p: Hand, first: u64, last: u64, from: [f32], mut out: [u3
 }
 @export("bs_finish") pub fn bs_finish(h: u64, first: u32, last: u32, from: [f32], mut out: [u32]) {
     let p = std.hot.box_take<Hand>(h)
-    p.finish(first.to_u64(), last.to_u64(), from, mut out)
+    provide { std.tasks.PoolTasks } { p.finish(first.to_u64(), last.to_u64(), from, mut out) }
     std.hot.box_put<Hand>(h, p)
 }
 /// How many bytes one order (0), one shape (1) or one part (2) takes.

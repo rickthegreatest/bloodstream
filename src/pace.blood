@@ -2,7 +2,7 @@
 /// screen's own rhythm (60, 75, 120 Hz, anything) and steps by it, while never drifting from real time.
 namespace bloodstream.pace
 
-pub struct Pace { rhythm: f32 = 0.0166667, owed: f32 = 0.0 }
+@derive(Copy) pub struct Pace { rhythm: f32 = 0.0166667, owed: f32 = 0.0 }
 
 pub fn Pace.step(mut p: Pace, real: f32) -> f32 {
     let beats = (real / p.rhythm).round().clamp(1.0, 4.0)

@@ -2,7 +2,7 @@
 /// plays a note of the chord the body is in. All of it is computed here, sample by sample.
 namespace bloodstream.sound
 
-const RATE: f32 = 48000.0
+pub const RATE: f32 = 48000.0
 const KICK: u32 = 0
 const PLUCK: u32 = 1
 const GULP: u32 = 2
@@ -80,8 +80,7 @@ pub fn Sound.hear(mut s: Sound, g: bloodstream.game.Game, pings: [bloodstream.ga
     s.fight += (busy - s.fight) * (dt * 1.5).min(1.0)
     let hot = (g.warm / bloodstream.game.HOTTEST).clamp(0.0, 1.0)
     // A boss in the blood doubles the drums.
-    let rush = false
-    for f in g.foes { if bloodstream.cast.breed(f.kind).boss { rush = true } }
+    let rush = g.foes.any({ f => bloodstream.cast.breed(f.kind).boss })
     let beat_s = 60.0 / g.bpm
     for p in pings {
         let w = base + (p.at * RATE).to_i64()
@@ -258,7 +257,7 @@ pub fn Sound.fill(mut s: Sound, mut mix: [f32]) {
         if v.kind == KICK && v.wait < n.to_i64() && v.t == 0.0 { s.duck = s.duck.max(v.amp) }
         speak(mut v, n, mut s.dry, mut s.send)
         s.voices[k] = v
-        if v.t >= v.len { let last = s.voices.len() - 1; s.voices[k] = s.voices[last]; s.voices.truncate(last) } else { k += 1 }
+        if v.t >= v.len { bloodstream.game.pluck(mut s.voices, k) } else { k += 1 }
     }
     let dt = 1.0 / RATE
     let open = 0.010 + 0.030 * s.fight

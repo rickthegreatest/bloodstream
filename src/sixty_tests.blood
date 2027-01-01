@@ -24,7 +24,7 @@ fn crowd_around(mut g: Game, room: f32) -> u64 {
     }
     n
 }
-fn hurt_ones(g: Game) -> u64 { let n: u64 = 0; for f in g.foes { if f.hp < f.max { n += 1 } }; n }
+fn hurt_ones(g: Game) -> u64 { g.foes.count({ f => f.hp < f.max }) }
 
 test "every one of the sixty goes for as many invaders at once as it says" {
     for kind in bloodstream.cast.FUSED..bloodstream.cast.KINDS { for path in 1..=4u64 {
@@ -88,15 +88,18 @@ test "one blow can stop an invader and throw it back, but it takes a while befor
 }
 
 test "what a hit leaves behind counts by the beat: a slow cell leaves as much as a fast one" {
+    let pushing: u64 = 0
+    let ripping: u64 = 0
     for kind in bloodstream.cast.FUSED..bloodstream.cast.KINDS { for path in 1..=4u64 {
         let q = bloodstream.cast.stat(kind, 4, path)
         let (a, b) = bloodstream.cast.parents(kind)
         let (p, r) = bloodstream.cast.roots(path)
         let beats = q.every.to_f32() / 4.0
-        if b == bloodstream.cast.MAST && r == 1 { assert near(q.push / beats, 13.0) }
-        if a == bloodstream.cast.MAST && p == 1 { assert near(q.push / beats, 13.0) }
-        if a == bloodstream.cast.PLATE && p == 2 || b == bloodstream.cast.PLATE && r == 2 { assert near(q.rip / beats, 0.8) }
+        if b == bloodstream.cast.MAST && r == 1 || a == bloodstream.cast.MAST && p == 1 { assert near(q.push / beats, 13.0); pushing += 1 }
+        if a == bloodstream.cast.PLATE && p == 2 || b == bloodstream.cast.PLATE && r == 2 { assert near(q.rip / beats, 0.8); ripping += 1 }
     } }
+    // Every cell fuses with five others, which bring two ways each.
+    assert pushing == 10 && ripping == 10
 }
 
 test "a cell with several streams holds on to an invader with each of them" {

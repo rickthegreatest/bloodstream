@@ -160,9 +160,7 @@ pub fn Plan.new(map: u64, seed: u32, strain: u64) -> Plan {
     let first = pick(mut d, 3)
     while p.lymph.len() < 3 {
         let (x, y) = spots[pick(mut d, 6)]
-        let near = false
-        for l in p.lymph { if std.f32.hypot(l.x - x, l.y - y) < 175.0 { near = true } }
-        if !near { p.lymph.push(Lymph { x, y, gift: (first + p.lymph.len()) % 3 }) }
+        if !p.lymph.any({ l => std.f32.hypot(l.x - x, l.y - y) < 175.0 }) { p.lymph.push(Lymph { x, y, gift: (first + p.lymph.len()) % 3 }) }
     }
     p
 }
@@ -178,8 +176,7 @@ fn Plan.shape(p: Plan, mut d: bloodstream.flow.Dice, n: u64, goal: f32, used: [u
             let k = goal / threat(q)
             let loose = pass == 1
             if k < (if loose { 0.2f32 } else { 0.55f32 }) || k > (if loose { 1.0e9f32 } else { 1.7f32 }) { continue }
-            let early = false
-            for g in q { if (g.slime && n < 5) || (g.medic && n < 7) || (g.dormant && n < 11) || (g.kind == bloodstream.cast.FUNGUS && n < 5) || (g.kind == bloodstream.cast.MALARIA && n < 6) { early = true } }
+            let early = q.any({ g => (g.slime && n < 5) || (g.medic && n < 7) || (g.dormant && n < 11) || (g.kind == bloodstream.cast.FUNGUS && n < 5) || (g.kind == bloodstream.cast.MALARIA && n < 6) })
             if early && !loose { continue }
             let c = class_of(q)
             if want < 3 && c != want { continue }

@@ -211,7 +211,6 @@ pub fn Screen.present(s: Screen, frame: Obj, px: [u32]) needs { Sys } {
 
 // ---- sound -------------------------------------------------------------------------------------
 
-pub const RATE: f32 = 48000.0
 pub const CHUNK: u64 = 256
 const BUFFERS: u64 = 96
 
@@ -219,7 +218,7 @@ pub struct Speaker { q: u64, bufs: Vec<u64>, data: Vec<u64>, next: u64, written:
 
 pub fn Speaker.open() -> Speaker needs { Sys } {
     let bytes = (CHUNK * 8).to_u32()
-    let f = Wave { rate: 48000.0, kind: 0x6C70636Du32, flags: 9u32, packet_bytes: 8u32, packet_frames: 1u32, frame_bytes: 8u32, channels: 2u32, bits: 32u32, reserved: 0u32 }
+    let f = Wave { rate: bloodstream.sound.RATE.to_f64(), kind: 0x6C70636Du32, flags: 9u32, packet_bytes: 8u32, packet_frames: 1u32, frame_bytes: 8u32, channels: 2u32, bits: 32u32, reserved: 0u32 }
     let q: u64 = 0
     let ok = Sys.aq_new(f, Sys.done_cb(), 0, 0, 0, 0u32, mut q) == 0i32 && q != 0
     let s = Speaker { q, bufs: [], data: [], next: 0, written: 0, on: false, stamp: Vec.filled<f64>(8, 0.0), size: [bytes] }

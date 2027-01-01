@@ -1,118 +1,55 @@
+/// Robots play whole runs, always the same ones. Whether the game is fair shows only there. To see
+/// more than won or lost, ask the laboratory (src/lab.blood).
 namespace bloodstream.game
 
-fn report(which: u64, style: u64, label: str, seeds: u32) needs { std.sys.Stdio } {
-    let out = "map $which $label:"
-    for seed in 1..=seeds {
-        let g = run(which, seed * 31u32, style)
-        out.push(if g.state == WON { "  WON" } else { "  lost" })
-        out.push(" w${g.wave} l${g.lives} ${g.time.to_u64()}s")
-    }
-    std.sys.Stdio.eprintln(out)
+/// A robot of this style on each of these maps, with as many runs on each, all at the same time: how
+/// many it wins on each map.
+fn wins(styles: [u64], maps: [u64], runs: u32) -> Vec<Vec<u64>> needs { std.tasks.Tasks } {
+    let all: Vec<(u64, u64, u32)> = []
+    for s in styles { for m in maps { for seed in 1..=runs { all.push((m, s, seed * 31u32)) } } }
+    let won = std.tasks.par_map(all, { r => run(r.0, r.2, r.1).state == WON })
+    let n = runs.to_u64()
+    Vec.from_fn(styles.len(), { s => Vec.from_fn(maps.len(), { m => let from = (s * maps.len() + m) * n; won[from..from + n].count({ w => w }) }) })
 }
-test "balance casual 0" { provide { std.sys.SystemStdio } { report(0, 0, "casual", 3u32) } }
-test "balance casual 1" { provide { std.sys.SystemStdio } { report(1, 0, "casual", 3u32) } }
-test "balance casual 2" { provide { std.sys.SystemStdio } { report(2, 0, "casual", 3u32) } }
-test "balance clever 0" { provide { std.sys.SystemStdio } { report(0, 1, "clever", 3u32) } }
-test "balance clever 1" { provide { std.sys.SystemStdio } { report(1, 1, "clever", 3u32) } }
-test "balance clever 2" { provide { std.sys.SystemStdio } { report(2, 1, "clever", 3u32) } }
-test "balance only neutrophil" { provide { std.sys.SystemStdio } { for m in 0..2u64 { report(m, 10, "only neutrophil", 2u32) } } }
-test "balance only macrophage" { provide { std.sys.SystemStdio } { for m in 0..2u64 { report(m, 11, "only macrophage", 2u32) } } }
-test "balance only platelet" { provide { std.sys.SystemStdio } { for m in 0..2u64 { report(m, 12, "only platelet", 2u32) } } }
-test "balance only b cell" { provide { std.sys.SystemStdio } { for m in 0..2u64 { report(m, 13, "only b cell", 2u32) } } }
-test "balance only mast cell" { provide { std.sys.SystemStdio } { for m in 0..2u64 { report(m, 14, "only mast cell", 2u32) } } }
-test "balance only killer t" { provide { std.sys.SystemStdio } { for m in 0..2u64 { report(m, 15, "only killer t", 2u32) } } }
-test "balance fused 8" { provide { std.sys.SystemStdio } { report(1, 108, "fused ${bloodstream.cast.cell_name(8, 1)}", 2u32); report(2, 108, "fused ${bloodstream.cast.cell_name(8, 1)}", 1u32) } }
-test "balance fused 9" { provide { std.sys.SystemStdio } { report(1, 109, "fused ${bloodstream.cast.cell_name(9, 1)}", 2u32); report(2, 109, "fused ${bloodstream.cast.cell_name(9, 1)}", 1u32) } }
-test "balance fused 10" { provide { std.sys.SystemStdio } { report(1, 110, "fused ${bloodstream.cast.cell_name(10, 1)}", 2u32); report(2, 110, "fused ${bloodstream.cast.cell_name(10, 1)}", 1u32) } }
-test "balance fused 11" { provide { std.sys.SystemStdio } { report(1, 111, "fused ${bloodstream.cast.cell_name(11, 1)}", 2u32); report(2, 111, "fused ${bloodstream.cast.cell_name(11, 1)}", 1u32) } }
-test "balance fused 12" { provide { std.sys.SystemStdio } { report(1, 112, "fused ${bloodstream.cast.cell_name(12, 1)}", 2u32); report(2, 112, "fused ${bloodstream.cast.cell_name(12, 1)}", 1u32) } }
-test "balance fused 13" { provide { std.sys.SystemStdio } { report(1, 113, "fused ${bloodstream.cast.cell_name(13, 1)}", 2u32); report(2, 113, "fused ${bloodstream.cast.cell_name(13, 1)}", 1u32) } }
-test "balance fused 14" { provide { std.sys.SystemStdio } { report(1, 114, "fused ${bloodstream.cast.cell_name(14, 1)}", 2u32); report(2, 114, "fused ${bloodstream.cast.cell_name(14, 1)}", 1u32) } }
-test "balance fused 15" { provide { std.sys.SystemStdio } { report(1, 115, "fused ${bloodstream.cast.cell_name(15, 1)}", 2u32); report(2, 115, "fused ${bloodstream.cast.cell_name(15, 1)}", 1u32) } }
-test "balance fused 16" { provide { std.sys.SystemStdio } { report(1, 116, "fused ${bloodstream.cast.cell_name(16, 1)}", 2u32); report(2, 116, "fused ${bloodstream.cast.cell_name(16, 1)}", 1u32) } }
-test "balance fused 17" { provide { std.sys.SystemStdio } { report(1, 117, "fused ${bloodstream.cast.cell_name(17, 1)}", 2u32); report(2, 117, "fused ${bloodstream.cast.cell_name(17, 1)}", 1u32) } }
-test "balance fused 18" { provide { std.sys.SystemStdio } { report(1, 118, "fused ${bloodstream.cast.cell_name(18, 1)}", 2u32); report(2, 118, "fused ${bloodstream.cast.cell_name(18, 1)}", 1u32) } }
-test "balance fused 19" { provide { std.sys.SystemStdio } { report(1, 119, "fused ${bloodstream.cast.cell_name(19, 1)}", 2u32); report(2, 119, "fused ${bloodstream.cast.cell_name(19, 1)}", 1u32) } }
-test "balance fused 20" { provide { std.sys.SystemStdio } { report(1, 120, "fused ${bloodstream.cast.cell_name(20, 1)}", 2u32); report(2, 120, "fused ${bloodstream.cast.cell_name(20, 1)}", 1u32) } }
-test "balance fused 21" { provide { std.sys.SystemStdio } { report(1, 121, "fused ${bloodstream.cast.cell_name(21, 1)}", 2u32); report(2, 121, "fused ${bloodstream.cast.cell_name(21, 1)}", 1u32) } }
-test "balance fused 22" { provide { std.sys.SystemStdio } { report(1, 122, "fused ${bloodstream.cast.cell_name(22, 1)}", 2u32); report(2, 122, "fused ${bloodstream.cast.cell_name(22, 1)}", 1u32) } }
 
-/// Raw strength: `n` free cells of one sort hold the lungs from wave 6 on, with no money at all.
-fn bench(kind: u64, path: u64, n: u64) needs { std.sys.Stdio } {
-    let total: f32 = 0.0
-    for seed in 1..=2u32 {
-        let g = Game.crowd(1, seed * 17u32, 60)
-        let b = bloodstream.bot.Bot.new(g, 0)
-        for i in 0..n {
-            g.energy = 9999.0
-            let base = if kind < bloodstream.cast.FUSED { kind } else { let (p, q) = bloodstream.cast.parents(kind); if bloodstream.cast.stat(p, 1, 0).range > bloodstream.cast.stat(q, 1, 0).range { p } else { q } }
-            let _ = b.put(mut g, base, 0.0, 0.0, 9999.0)
-            g.guards[i].kind = kind
-            g.guards[i].level = if kind < bloodstream.cast.FUSED { 3 } else { 4 }
-            g.guards[i].path = path
-            if bloodstream.cast.stat(kind, 4, path).form == bloodstream.cast.SNIPE { g.guards[i].rule = 2 }
+test "whoever plays with thought wins everywhere, and whoever just builds only now and then" {
+    provide { std.tasks.PoolTasks } {
+        let won = wins([bloodstream.bot.CLEVER, bloodstream.bot.CASUAL], [0, 1, 2], 3u32)
+        for m in 0..3u64 {
+            std.test.assert_eq("wins with thought in ${bloodstream.map.title(m)}", won[0][m], 3)
+            std.test.assert_msg(won[1][m] == 1 || won[1][m] == 2, "${won[1][m]} wins of 3 without much thought in ${bloodstream.map.title(m)}")
         }
-        g.retune()
-        g.wave = 5
-        g.rest = 1.0
-        while g.state < WON && g.time < 1200.0 {
-            if !g.offer.is_empty() { g.offer.clear() }
-            g.energy = 0.0
-            if g.wave >= bloodstream.cast.WAVES { g.endless = true }
-            g.step(1.0 / 60.0)
-            g.pings.clear()
-        }
-        total += g.wave.to_f32() + 1.0 - (g.foes.len() + g.due.len()).to_f32() * 0.01
     }
-    let label = if kind < bloodstream.cast.FUSED { "${bloodstream.cast.cell_name(kind, 0)} ${bloodstream.cast.path_name(kind, path)}" } else { bloodstream.cast.cell_name(kind, path).clone() }
-    std.sys.Stdio.eprintln("bench ${(total * 5.0).round() / 10.0} $label x$n")
 }
-test "bench fused 8" { provide { std.sys.SystemStdio } { bench(8, 0, 4) } }
-test "bench fused 9" { provide { std.sys.SystemStdio } { bench(9, 0, 4) } }
-test "bench fused 10" { provide { std.sys.SystemStdio } { bench(10, 0, 4) } }
-test "bench fused 11" { provide { std.sys.SystemStdio } { bench(11, 0, 4) } }
-test "bench fused 12" { provide { std.sys.SystemStdio } { bench(12, 0, 4) } }
-test "bench fused 13" { provide { std.sys.SystemStdio } { bench(13, 0, 4) } }
-test "bench fused 14" { provide { std.sys.SystemStdio } { bench(14, 0, 4) } }
-test "bench fused 15" { provide { std.sys.SystemStdio } { bench(15, 0, 4) } }
-test "bench fused 16" { provide { std.sys.SystemStdio } { bench(16, 0, 4) } }
-test "bench fused 17" { provide { std.sys.SystemStdio } { bench(17, 0, 4) } }
-test "bench fused 18" { provide { std.sys.SystemStdio } { bench(18, 0, 4) } }
-test "bench fused 19" { provide { std.sys.SystemStdio } { bench(19, 0, 4) } }
-test "bench fused 20" { provide { std.sys.SystemStdio } { bench(20, 0, 4) } }
-test "bench fused 21" { provide { std.sys.SystemStdio } { bench(21, 0, 4) } }
-test "bench fused 22" { provide { std.sys.SystemStdio } { bench(22, 0, 4) } }
-test "bench grown 0" { provide { std.sys.SystemStdio } { bench(0, 1, 8); bench(0, 2, 8) } }
-test "bench grown 1" { provide { std.sys.SystemStdio } { bench(1, 1, 8); bench(1, 2, 8) } }
-test "bench grown 2" { provide { std.sys.SystemStdio } { bench(2, 1, 8); bench(2, 2, 8) } }
-test "bench grown 3" { provide { std.sys.SystemStdio } { bench(3, 1, 8); bench(3, 2, 8) } }
-test "bench grown 4" { provide { std.sys.SystemStdio } { bench(4, 1, 8); bench(4, 2, 8) } }
-test "bench grown 5" { provide { std.sys.SystemStdio } { bench(5, 1, 8); bench(5, 2, 8) } }
 
-/// Plays on after the win until the heart stops.
-fn endless(which: u64, style: u64, label: str) needs { std.sys.Stdio } {
-    let g = Game.crowd(which, 77u32, 100)
-    let b = bloodstream.bot.Bot.new(g, style)
-    let most: u64 = 0
-    while g.state != LOST && g.time < 3600.0 {
-        b.play(mut g)
-        if g.state == WON { g.go_endless() }
-        g.step(1.0 / 60.0)
-        g.pings.clear()
-        most = std.num.max(most, g.foes.len())
+test "one sort of fighter by itself does not hold a body" {
+    provide { std.tasks.PoolTasks } {
+        // Robot 10 and its like build one sort of fighter and nothing else.
+        let won = wins([10, 11, 12, 13, 14, 15], [0, 1], 2u32)
+        for kind in 0..bloodstream.cast.FIGHTERS { std.test.assert_msg(won[kind][0] + won[kind][1] <= 1, "${won[kind][0] + won[kind][1]} wins of 4 with ${bloodstream.cast.cell_name(kind, 0)} alone") }
     }
-    std.sys.Stdio.eprintln("endless map $which $label: wave ${g.wave} after ${g.time.to_u64()}s, energy ${g.energy.to_u64()}, cells ${g.guards.len()}, most invaders $most")
 }
-test "endless casual" { provide { std.sys.SystemStdio } { for m in 0..2u64 { endless(m, 0, "casual") } } }
-test "endless clever 0" { provide { std.sys.SystemStdio } { endless(0, 1, "clever") } }
-test "endless clever 1" { provide { std.sys.SystemStdio } { endless(1, 1, "clever") } }
-test "endless clever 2" { provide { std.sys.SystemStdio } { endless(2, 1, "clever") } }
-test "endless banker 0" { provide { std.sys.SystemStdio } { endless(0, 2, "banker") } }
-test "endless banker 1" { provide { std.sys.SystemStdio } { endless(1, 2, "banker") } }
-test "endless banker 2" { provide { std.sys.SystemStdio } { endless(2, 2, "banker") } }
-test "endless thrifty 0" { provide { std.sys.SystemStdio } { endless(0, 3, "thrifty") } }
-test "endless thrifty 1" { provide { std.sys.SystemStdio } { endless(1, 3, "thrifty") } }
-test "endless thrifty 2" { provide { std.sys.SystemStdio } { endless(2, 3, "thrifty") } }
-test "balance thrifty 0" { provide { std.sys.SystemStdio } { report(0, 3, "thrifty", 3u32) } }
-test "balance thrifty 1" { provide { std.sys.SystemStdio } { report(1, 3, "thrifty", 3u32) } }
-test "balance thrifty 2" { provide { std.sys.SystemStdio } { report(2, 3, "thrifty", 3u32) } }
+
+test "one sort of fused cell mostly holds the lungs, but hardly ever the heart" {
+    provide { std.tasks.PoolTasks } {
+        let robots = Vec.from_fn(bloodstream.cast.KINDS - bloodstream.cast.FUSED, { i => 100 + bloodstream.cast.FUSED + i })
+        let won = wins(robots, [1, 2], 2u32)
+        let lungs = won.fold(0u64, { n, w => n + w[0] })
+        let heart = won.fold(0u64, { n, w => n + w[1] })
+        std.test.assert_msg(lungs >= 20 && lungs < 30, "$lungs wins of 30 in the lungs")
+        std.test.assert_msg(heart <= 6, "$heart wins of 30 at the heart")
+    }
+}
+
+test "none of the sixty is a dud: four of any of them hold the lungs until wave 14 by themselves" {
+    provide { std.tasks.PoolTasks } {
+        let all = bloodstream.lab.sorts()
+        let waves = bloodstream.lab.strengths(all)
+        for i in 0..all.len() {
+            let (kind, path) = all[i]
+            // Eight grown fighters cost about as much.
+            let want: f32 = if kind < bloodstream.cast.FUSED { 10.0 } else { 14.0 }
+            std.test.assert_msg(waves[i] >= want, "${bloodstream.cast.cell_name(kind, path)} of way $path lasts only until wave ${waves[i]}")
+        }
+    }
+}

@@ -2,7 +2,7 @@
 // picture and its sound are written in Blood (see src/) and run in workers (see work.js).
 'use strict';
 (() => {
-  const VERSION = '1.1.0';
+  const VERSION = '1.1.1';
   const canvas = document.getElementById('screen');
   const wait = document.getElementById('wait');
   const note = document.getElementById('note');
@@ -138,7 +138,7 @@
       else if (data.failed) sorry(data.failed);
     };
     for (const one of hands) one.onmessage = ({ data }) => data.failed ? sorry(data.failed) : band(one, data);
-    setInterval(() => head.postMessage({ leave: today() }), 2000);
+    setInterval(() => { if (!stopped) head.postMessage({ leave: today() }); }, 2000);
     last = performance.now();
     requestAnimationFrame(frame);
   }

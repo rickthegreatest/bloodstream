@@ -169,7 +169,8 @@ yourself (below); then there is no message.
 
 ## Build
 
-With Blood 0.0.26 installed:
+You need a Mac with Apple silicon, [Blood](https://blood-lang.org) 0.0.30, and Xcode or its command line
+tools (Clang 17 or newer):
 
     export PATH="$HOME/.blood/bin:$PATH"
     blood build bloodstream.main --release -o bloodstream-dev
@@ -187,13 +188,17 @@ what there is to see, and a few others paint a part of every picture each ([how]
 holds them to the same pixels as the window.
 
 `blood test src/game_tests.blood --release` and the other `src/*_tests.blood` files check the
-rules, the buttons, the sound, the pacing and the difficulty.
+rules, the buttons, the sound, the pacing and the difficulty. One of them
+[pulls the plug](src/saves_tests.blood) before and after every step of saving, to see that nothing gets lost.
 
-The difficulty was not guessed: robots with different habits play whole runs in a second or so, and tell
-how each one went. The arguments are level, habit, strain, first run and number of runs:
+The difficulty was not guessed: robots with different habits play whole runs, each in less than a second,
+and tell how it went. The arguments are level, habit, strain, first run and number of runs:
 
     blood build bloodstream.lab.main --release -o bloodstream-lab
     ./bloodstream-lab 0 1 1 1 20
+
+`./bloodstream-lab strength` tells how long a few cells of each sort last by themselves. The tests use the
+same robots to [keep the game fair](src/balance_tests.blood).
 
 To film the trailer, let the game write its frames to an encoder and its sound to a file. Add
 `quick` after the sound file for a small, fast version:
